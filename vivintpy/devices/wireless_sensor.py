@@ -5,12 +5,19 @@ from __future__ import annotations
 import logging
 
 from ..const import WirelessSensorAttribute as Attributes
-from ..enums import EquipmentCode, EquipmentType, SensorType
+from ..enums import DeviceType, EquipmentCode, EquipmentType, SensorType
 from ..utils import first_or_none
 from . import BypassTamperDevice, VivintDevice
 from .alarm_panel import AlarmPanel
 
 _LOGGER = logging.getLogger(__name__)
+
+# Security sensors (Z-Wave Long Range) don't report an equipment type, so it is
+# derived from their equipment code instead.
+EQUIPMENT_TYPE_BY_CODE = {
+    EquipmentCode.VS_ZWDW01_DOOR_WINDOW: EquipmentType.CONTACT,
+    EquipmentCode.VS_ZWPIR01_MOTION: EquipmentType.MOTION,
+}
 
 
 class WirelessSensor(BypassTamperDevice, VivintDevice):
@@ -22,6 +29,15 @@ class WirelessSensor(BypassTamperDevice, VivintDevice):
         """Initialize a wireless sesnor."""
         super().__init__(data=data, alarm_panel=alarm_panel)
         self.__update_parent()
+        if (
+            Attributes.EQUIPMENT_TYPE not in self.data
+            and self.equipment_code not in EQUIPMENT_TYPE_BY_CODE
+        ):
+            _LOGGER.debug(
+                "No equipment type for sensor %s with equipment code %s",
+                self.id,
+                self.data.get(Attributes.EQUIPMENT_CODE),
+            )
 
     def __repr__(self) -> str:
         """Return custom __repr__ of wireless sensor."""
@@ -49,7 +65,11 @@ class WirelessSensor(BypassTamperDevice, VivintDevice):
     @property
     def equipment_type(self) -> EquipmentType:
         """Return the equipment type of this sensor."""
-        return EquipmentType(self.data.get(Attributes.EQUIPMENT_TYPE))  # type: ignore
+        if (equipment_type := self.data.get(Attributes.EQUIPMENT_TYPE)) is None:
+            return EQUIPMENT_TYPE_BY_CODE.get(
+                self.equipment_code, EquipmentType.UNKNOWN
+            )
+        return EquipmentType(equipment_type)
 
     @property
     def sensor_type(self) -> SensorType:
@@ -65,7 +85,11 @@ class WirelessSensor(BypassTamperDevice, VivintDevice):
     def is_valid(self) -> bool:
         """Return `True` if the wireless sensor is valid."""
         return (
-            self.serial_number is not None
+            # Security sensors (Z-Wave Long Range) don't have a serial number
+            (
+                self.serial_number is not None
+                or self.device_type == DeviceType.SECURITY_SENSOR
+            )
             and self.equipment_code != EquipmentCode.OTHER
             and self.sensor_type != SensorType.UNUSED
         )
@@ -76,10 +100,16 @@ class WirelessSensor(BypassTamperDevice, VivintDevice):
         self.__update_parent()
 
     def __update_parent(self) -> None:
-        if self.data.get(Attributes.HIDDEN) and self._parent is None:
+        if (
+            self.data.get(Attributes.HIDDEN)
+            and self._parent is None
+            and (serial_number := self.serial_number) is not None
+        ):
             self._parent = first_or_none(
                 self.alarm_panel.devices,
-                lambda parent: parent.serial_number == self.serial_number,
+                lambda parent: (
+                    parent is not self and parent.serial_number == serial_number
+                ),
             )
 
     async def set_bypass(self, bypass: bool) -> None:

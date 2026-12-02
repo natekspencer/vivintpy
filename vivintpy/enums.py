@@ -179,6 +179,7 @@ class DeviceType(Enum):
     POD_MY_Q_GARAGE_DOOR_DEVICE = "pod_myq_garage_door_device"
     POD_NEST_THERMOSTAT = "pod_nest_thermostat_device"
     SCHEDULER_SERVICE = "scheduler_service"
+    SECURITY_SENSOR = "security_sensor_device"
     SECURITY_SERVICE = "security_service"
     SENSOR_GROUP = "sensor_group"
     SLIMLINE = "slim_line_device"
@@ -278,6 +279,8 @@ class EquipmentCode(IntEnum):
     TILT_SENSOR_2_GIG_345 = 2831
     VS_CO3_DETECTOR = 1266
     VS_SMKT_SMOKE_DETECTOR = 1267
+    VS_ZWDW01_DOOR_WINDOW = 4001
+    VS_ZWPIR01_MOTION = 4021
 
     # Handle unknown/future equipment code
     UNKNOWN = -1
