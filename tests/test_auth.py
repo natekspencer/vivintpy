@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import warnings
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -249,6 +250,38 @@ async def test_connect_password_replaces_a_rejected_refresh_token() -> None:
 
     assert posted_passwords(post) == ["secret"]
     assert tokens == ["second"]
+
+
+async def test_rejected_refresh_token_is_logged(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test falling back to the password says why."""
+    post = AsyncMock(
+        side_effect=[
+            VivintSkyApiAuthenticationError("invalid_grant"),
+            token_response("second"),
+        ]
+    )
+    api = create_api(post, refresh_token="first")
+    caplog.set_level(logging.DEBUG, logger="vivintpy.api")
+
+    await api.connect(password="secret")
+
+    assert "Refresh token rejected (invalid_grant), logging in again" in caplog.text
+
+
+async def test_unexpected_sign_in_response_logs_only_its_keys(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test a sign-in response without tokens logs its keys, not its values."""
+    post = AsyncMock(return_value={"state": "s3cr3t"})
+    api = create_api(post)
+    caplog.set_level(logging.DEBUG, logger="vivintpy.api")
+
+    await api._VivintSkyApi__get_vivintsky_session(USERNAME, "secret")
+
+    assert "Unexpected sign-in response with keys: ['state']" in caplog.text
+    assert "s3cr3t" not in caplog.text
 
 
 async def test_rejected_refresh_token_needs_the_password_again() -> None:
