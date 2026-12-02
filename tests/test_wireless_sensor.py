@@ -1,14 +1,23 @@
 """Test the wireless sensor."""
 
+import asyncio
 from typing import Any, cast
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
 from vivintpy.devices import VivintDevice, get_device_class
-from vivintpy.devices.alarm_panel import AlarmPanel
+from vivintpy.devices.alarm_panel import DEVICE_DISCOVERED, AlarmPanel
 from vivintpy.devices.wireless_sensor import WirelessSensor
-from vivintpy.enums import DeviceType, EquipmentCode, EquipmentType, SensorType
+from vivintpy.enums import (
+    ArmedState,
+    DeviceType,
+    EquipmentCode,
+    EquipmentType,
+    SensorType,
+)
+
+from .test_alarm_panel import create_system
 
 
 def security_sensor_data(**kwargs: Any) -> dict[str, Any]:
@@ -111,6 +120,40 @@ def test_hidden_sensor_parent_by_serial() -> None:
     panel.devices.append(parent)
     sensor.update_data({"s": False})
     assert sensor.parent is parent
+
+
+@pytest.mark.parametrize(
+    ("data", "is_valid"),
+    [
+        (security_sensor_data(), True),
+        (security_sensor_data(ec=EquipmentCode.OTHER.value), False),
+        (security_sensor_data(set=SensorType.UNUSED.value), False),
+        (security_sensor_data(t=DeviceType.WIRELESS_SENSOR.value), False),
+        (security_sensor_data(t=DeviceType.WIRELESS_SENSOR.value, ser=1234), True),
+    ],
+)
+def test_is_valid(data: dict[str, Any], is_valid: bool) -> None:
+    """Test only security sensors are valid without a serial number."""
+    assert WirelessSensor(data).is_valid is is_valid
+
+
+async def test_new_security_sensor_is_discovered() -> None:
+    """Test a newly added security sensor is discovered, despite having no serial."""
+    system = create_system(ArmedState.DISARMED)
+    panel = system.alarm_panels[0]
+    device_data = security_sensor_data(panid=panel.id)
+    partition = {"panid": panel.id, "parid": panel.partition_id, "d": [device_data]}
+    cast(MagicMock, system.api).get_device_data = AsyncMock(
+        return_value={"system": {"par": [partition]}}
+    )
+    discovered = MagicMock()
+    panel.on(DEVICE_DISCOVERED, discovered)
+
+    panel.refresh(partition, new_device=True)
+    await asyncio.wait_for(panel.handle_new_device(device_data["_id"]), timeout=5)
+
+    discovered.assert_called_once()
+    assert isinstance(discovered.call_args.args[0]["device"], WirelessSensor)
 
 
 def test_reported_equipment_type_is_used() -> None:

@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 
 from ..const import WirelessSensorAttribute as Attributes
-from ..enums import EquipmentCode, EquipmentType, SensorType
+from ..enums import DeviceType, EquipmentCode, EquipmentType, SensorType
 from ..utils import first_or_none
 from . import BypassTamperDevice, VivintDevice
 from .alarm_panel import AlarmPanel
@@ -76,7 +76,11 @@ class WirelessSensor(BypassTamperDevice, VivintDevice):
     def is_valid(self) -> bool:
         """Return `True` if the wireless sensor is valid."""
         return (
-            self.serial_number is not None
+            # Security sensors (Z-Wave Long Range) don't have a serial number
+            (
+                self.serial_number is not None
+                or self.device_type == DeviceType.SECURITY_SENSOR
+            )
             and self.equipment_code != EquipmentCode.OTHER
             and self.sensor_type != SensorType.UNUSED
         )
