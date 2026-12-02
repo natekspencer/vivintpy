@@ -956,6 +956,8 @@ class VivintSkyApi:
                     message = resp_data.get(AuthenticationResponse.ERROR)
                     if AuthenticationResponse.ERROR_DESCRIPTION in resp_data:
                         message = f"{message}: {resp_data[AuthenticationResponse.ERROR_DESCRIPTION]}"
+                if not message:
+                    message = f"HTTP {resp.status} with no reason"
                 if message == AuthenticationResponse.MFA_REQUIRED or is_mfa_request:
                     self.__mfa_pending = True
                     raise VivintSkyApiMfaRequiredError(message)
