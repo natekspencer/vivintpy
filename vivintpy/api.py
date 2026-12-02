@@ -46,6 +46,7 @@ from .utils import generate_code_challenge, generate_state
 _LOGGER = logging.getLogger(__name__)
 
 API_ENDPOINT = "https://www.vivintsky.com/api"
+SENSOR_API_ENDPOINT = "https://www.vivintsky.com/sensor-api/v2"
 AUTH_ENDPOINT = "https://id.vivint.com"
 GRPC_ENDPOINT = "grpc.vivintsky.com:50051"
 SERVICE_TIMEOUT = 30
@@ -633,6 +634,26 @@ class VivintSkyApi:
             )
             raise VivintSkyApiError("Failed to set sensor state")
 
+    async def set_sensor_chime(
+        self, panel_id: int, device_id: int, chime: int | None
+    ) -> None:
+        """Set the sound a sensor chimes with, or turn its chime off with `None`."""
+        resp = await self.__put(
+            f"{SENSOR_API_ENDPOINT}/system/{panel_id}/sensors/{device_id}",
+            headers={"Content-Type": "application/json;charset=utf-8"},
+            data=json.dumps(
+                {"chime_enabled": False} if chime is None else {"chime": chime}
+            ),
+        )
+        if resp is None:
+            _LOGGER.debug(
+                "Failed to set chime to %s for sensor %s @ %s",
+                chime,
+                device_id,
+                panel_id,
+            )
+            raise VivintSkyApiError("Failed to set sensor chime")
+
     async def set_switch_state(
         self,
         panel_id: int,
@@ -912,7 +933,7 @@ class VivintSkyApi:
 
         resp = await method(
             path
-            if is_mfa_request or AUTH_ENDPOINT in path
+            if is_mfa_request or path.startswith("https://")
             else f"{API_ENDPOINT}/{path}",
             headers=headers,
             params=params,

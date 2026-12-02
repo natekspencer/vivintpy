@@ -224,6 +224,8 @@ class ThermostatAttribute(VivintDeviceAttribute):
 class WirelessSensorAttribute(VivintDeviceAttribute):
     """Wireless sensor attributes."""
 
+    CHIME = "ch"
+    CHIME_ENABLED = "che"
     EQUIPMENT_CODE = "ec"
     EQUIPMENT_TYPE = "eqt"
     SENSOR_FIRMWARE_VERSION = "sensor_firmware_version"

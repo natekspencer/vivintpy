@@ -455,6 +455,31 @@ class OperatingState(IntEnum):
 
 
 @unique
+class SensorChime(IntEnum):
+    """Sound a sensor chimes with when it opens."""
+
+    TRADITIONAL_DOORBELL = 1
+    ELEVATOR_DOORBELL = 2
+    INSIGHT = 3
+    LOW_DOUBLE = 4
+    PIANO = 5
+    SPARKLE = 6
+    HIGH_DOUBLE = 7
+    MELODY = 8
+    MISSILE_WARNING = 9
+    TRIP_WIRE = 10
+    INTRUDER_ALERT = 11
+
+    # Handle unknown/future chime sounds.
+    UNKNOWN = -1
+
+    @classmethod
+    def _missing_(cls, value: Any) -> SensorChime:
+        _LOGGER.debug("Unknown sensor chime value: %s", value)
+        return cls.UNKNOWN
+
+
+@unique
 class SensorType(IntEnum):
     """Sensor type."""
 
