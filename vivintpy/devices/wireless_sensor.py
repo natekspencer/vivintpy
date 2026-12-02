@@ -12,6 +12,13 @@ from .alarm_panel import AlarmPanel
 
 _LOGGER = logging.getLogger(__name__)
 
+# Security sensors (Z-Wave Long Range) don't report an equipment type, so it is
+# derived from their equipment code instead.
+EQUIPMENT_TYPE_BY_CODE = {
+    EquipmentCode.VS_ZWDW01_DOOR_WINDOW: EquipmentType.CONTACT,
+    EquipmentCode.VS_ZWPIR01_MOTION: EquipmentType.MOTION,
+}
+
 
 class WirelessSensor(BypassTamperDevice, VivintDevice):
     """Represents a Vivint wireless sensor device."""
@@ -49,7 +56,11 @@ class WirelessSensor(BypassTamperDevice, VivintDevice):
     @property
     def equipment_type(self) -> EquipmentType:
         """Return the equipment type of this sensor."""
-        return EquipmentType(self.data.get(Attributes.EQUIPMENT_TYPE))  # type: ignore
+        if (equipment_type := self.data.get(Attributes.EQUIPMENT_TYPE)) is None:
+            return EQUIPMENT_TYPE_BY_CODE.get(
+                self.equipment_code, EquipmentType.UNKNOWN
+            )
+        return EquipmentType(equipment_type)
 
     @property
     def sensor_type(self) -> SensorType:

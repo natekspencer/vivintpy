@@ -40,6 +40,7 @@ def get_device_class(device_type: str) -> type[VivintDevice]:
         DeviceType.MULTI_LEVEL_SWITCH: MultilevelSwitch,
         DeviceType.THERMOSTAT: Thermostat,
         DeviceType.PANEL: VivintDevice,
+        DeviceType.SECURITY_SENSOR: WirelessSensor,
         DeviceType.WIRELESS_SENSOR: WirelessSensor,
     }
 
