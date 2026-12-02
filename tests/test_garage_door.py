@@ -366,3 +366,25 @@ async def test_failed_sign_in_without_error_fields_logs_the_keys(
         )
     assert "failed with 403: keys ['challenge']" in caplog.text
     assert "x1y2" not in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("path", "error"),
+    [
+        (f"{AUTH_ENDPOINT}/idp/api/submit", VivintSkyApiAuthenticationError),
+        ("authuser", VivintSkyApiError),
+    ],
+)
+async def test_rejection_without_a_reason_names_the_status(
+    path: str, error: type[Exception]
+) -> None:
+    """A rejection whose body has no reason still raises a readable error."""
+    api = create_api()
+    session = api._VivintSkyApi__client_session  # type: ignore[attr-defined]
+    session.closed = False
+    session.post = AsyncMock(return_value=http_response(401, {}))
+    with (
+        patch.object(api, "is_session_valid", return_value=True),
+        pytest.raises(error, match="^HTTP 401 with no reason$"),
+    ):
+        await api._VivintSkyApi__call(session.post, path)  # type: ignore[attr-defined]
