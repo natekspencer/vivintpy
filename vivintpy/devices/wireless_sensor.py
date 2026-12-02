@@ -29,6 +29,15 @@ class WirelessSensor(BypassTamperDevice, VivintDevice):
         """Initialize a wireless sesnor."""
         super().__init__(data=data, alarm_panel=alarm_panel)
         self.__update_parent()
+        if (
+            Attributes.EQUIPMENT_TYPE not in self.data
+            and self.equipment_code not in EQUIPMENT_TYPE_BY_CODE
+        ):
+            _LOGGER.debug(
+                "No equipment type for sensor %s with equipment code %s",
+                self.id,
+                self.data.get(Attributes.EQUIPMENT_CODE),
+            )
 
     def __repr__(self) -> str:
         """Return custom __repr__ of wireless sensor."""

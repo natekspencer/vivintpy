@@ -1,6 +1,7 @@
 """Test the wireless sensor."""
 
 import asyncio
+import logging
 from typing import Any, cast
 from unittest.mock import AsyncMock, MagicMock
 
@@ -81,10 +82,21 @@ def test_security_sensor_state() -> None:
     assert state() == (True, True, True)
 
 
-def test_unknown_equipment_type_without_eqt() -> None:
+def test_unknown_equipment_type_without_eqt(caplog: pytest.LogCaptureFixture) -> None:
     """Test a sensor with no "eqt" and an unmapped code has an unknown type."""
-    sensor = WirelessSensor(security_sensor_data(ec=4000))
+    with caplog.at_level(logging.DEBUG, logger="vivintpy.devices.wireless_sensor"):
+        sensor = WirelessSensor(security_sensor_data(ec=99999))
+
     assert sensor.equipment_type == EquipmentType.UNKNOWN
+    assert "No equipment type for sensor 30 with equipment code 99999" in caplog.text
+
+
+def test_mapped_equipment_code_is_not_logged(caplog: pytest.LogCaptureFixture) -> None:
+    """Test a sensor whose equipment type comes from its code isn't logged."""
+    with caplog.at_level(logging.DEBUG, logger="vivintpy.devices.wireless_sensor"):
+        WirelessSensor(security_sensor_data())
+
+    assert "No equipment type" not in caplog.text
 
 
 def panel_with(*devices: VivintDevice) -> AlarmPanel:
