@@ -765,9 +765,10 @@ class VivintSkyApi:
                 await self.refresh_token(self.__refresh_token)
             except VivintSkyApiMfaRequiredError:
                 raise
-            except VivintSkyApiAuthenticationError:
+            except VivintSkyApiAuthenticationError as err:
                 if not password:
                     raise
+                _LOGGER.debug("Refresh token rejected (%s), logging in again", err)
                 self.__refresh_token = None
             else:
                 if self.is_session_valid():
@@ -829,6 +830,10 @@ class VivintSkyApi:
             self.__mfa_pending = True
             self.__mfa_type = "mfa"
             raise VivintSkyApiMfaRequiredError(AuthenticationResponse.MFA_REQUIRED)
+
+        if "id_token" not in resp:
+            # only the keys, since the response may hold tokens
+            _LOGGER.debug("Unexpected sign-in response with keys: %s", sorted(resp))
 
         self.__store_token(resp)
 
@@ -932,6 +937,15 @@ class VivintSkyApi:
                     resp.status,
                     str(resp_data)[:500],
                 )
+            elif resp.status >= 400 and AUTH_ENDPOINT in path:
+                # only the error fields, since sign-in responses can hold tokens
+                _LOGGER.debug(
+                    "%s %s failed with %s: %s",
+                    resp.method,
+                    resp.url.path,
+                    resp.status,
+                    _describe_sign_in_failure(resp_data),
+                )
             if resp.status in (400, 401, 403):
                 message = (
                     resp_data.get(MfaVerificationResponse.MESSAGE)
@@ -977,3 +991,17 @@ def _describe_authorization_failure(
     if resp and (message := resp.get("message") or resp.get("location")):
         return str(message)[:200]
     return "no response"
+
+
+def _describe_sign_in_failure(resp_data: Any) -> str:
+    """Return the error fields of a failed sign-in response, leaving out the rest."""
+    if not isinstance(resp_data, dict):
+        return "no details"
+    fields = (
+        AuthenticationResponse.ERROR,
+        AuthenticationResponse.ERROR_DESCRIPTION,
+        AuthenticationResponse.MESSAGE,
+        MfaVerificationResponse.MESSAGE,
+    )
+    details = {key: str(resp_data[key])[:200] for key in fields if key in resp_data}
+    return str(details) if details else f"keys {sorted(resp_data)}"

@@ -330,15 +330,39 @@ async def test_failed_request_logs_body(
     assert f"failed with {status}: {{'msg': 'door busy'}}" in caplog.text
 
 
-async def test_failed_sign_in_is_not_logged(caplog: pytest.LogCaptureFixture) -> None:
-    """A failed sign-in doesn't put the identity provider's response in the log."""
+async def test_failed_sign_in_logs_only_the_error(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """A failed sign-in logs the error, but not the rest of the response."""
     api = create_api()
     session = api._VivintSkyApi__client_session  # type: ignore[attr-defined]
     session.closed = False
-    session.post = AsyncMock(return_value=http_response(401, {"error": "denied"}))
+    session.post = AsyncMock(
+        return_value=http_response(
+            401, {"error": "denied", "msg": "bad password", "id_token": "secret"}
+        )
+    )
     caplog.set_level(logging.DEBUG, logger="vivintpy.api")
     with pytest.raises(VivintSkyApiAuthenticationError):
         await api._VivintSkyApi__call(  # type: ignore[attr-defined]
             session.post, f"{AUTH_ENDPOINT}/oauth2/token"
         )
-    assert "failed with" not in caplog.text
+    assert "failed with 401: {'error': 'denied', 'msg': 'bad password'}" in caplog.text
+    assert "secret" not in caplog.text
+
+
+async def test_failed_sign_in_without_error_fields_logs_the_keys(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """A failed sign-in without error fields logs only the response's keys."""
+    api = create_api()
+    session = api._VivintSkyApi__client_session  # type: ignore[attr-defined]
+    session.closed = False
+    session.post = AsyncMock(return_value=http_response(403, {"challenge": "x1y2"}))
+    caplog.set_level(logging.DEBUG, logger="vivintpy.api")
+    with pytest.raises(VivintSkyApiAuthenticationError):
+        await api._VivintSkyApi__call(  # type: ignore[attr-defined]
+            session.post, f"{AUTH_ENDPOINT}/idp/api/submit"
+        )
+    assert "failed with 403: keys ['challenge']" in caplog.text
+    assert "x1y2" not in caplog.text
