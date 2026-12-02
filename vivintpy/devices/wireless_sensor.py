@@ -100,7 +100,13 @@ class WirelessSensor(BypassTamperDevice, VivintDevice):
         return SensorChime(chime)
 
     async def set_chime(self, chime: SensorChime | int | None) -> None:
-        """Set the sound the sensor chimes with, which turns the chime on."""
+        """
+        Set the sound the sensor chimes with, which turns the chime on.
+
+        `None` turns the chime off instead, keeping its sound.
+        """
+        if chime is not None and int(chime) < 1:
+            raise ValueError(f"{chime!r} is not a sound the sensor can chime with")
         await self.api.set_sensor_chime(
             self.alarm_panel.id, self.id, None if chime is None else int(chime)
         )

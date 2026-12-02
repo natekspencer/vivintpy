@@ -255,6 +255,15 @@ async def test_set_chime() -> None:
     api.set_sensor_chime.assert_awaited_once_with(PANEL_ID, DEVICE_ID, 8)
 
 
+@pytest.mark.parametrize("chime", [SensorChime.UNKNOWN, 0])
+async def test_set_chime_rejects_unknown(chime: int) -> None:
+    """A sound the sensor can't chime with isn't sent."""
+    sensor, api = create_sensor(che=True, ch=1)
+    with pytest.raises(ValueError, match="not a sound"):
+        await sensor.set_chime(chime)
+    api.set_sensor_chime.assert_not_awaited()
+
+
 async def test_disable_chime() -> None:
     """Turning the chime off sends no sound."""
     sensor, api = create_sensor(che=True, ch=1)
@@ -310,6 +319,16 @@ async def test_api_sets_sensor_chime(chime: int | None, body: dict) -> None:
     )
     assert json.loads(put.await_args.kwargs["data"]) == body
     assert put.await_args.kwargs["headers"]["Authorization"] == "Bearer access"
+
+
+async def test_api_keeps_token_with_vivint() -> None:
+    """A URL to another host goes under the API instead of getting the token."""
+    api, put = create_api()
+    with patch.object(api, "is_session_valid", return_value=True):
+        await api._VivintSkyApi__put("https://example.com/x")  # type: ignore[attr-defined]
+    assert (
+        put.await_args.args[0] == "https://www.vivintsky.com/api/https://example.com/x"
+    )
 
 
 async def test_api_raises_when_chime_not_set() -> None:

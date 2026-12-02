@@ -933,7 +933,9 @@ class VivintSkyApi:
 
         resp = await method(
             path
-            if is_mfa_request or path.startswith("https://")
+            # only Vivint's own URLs are sent as given, so the token stays with Vivint
+            if is_mfa_request
+            or path.startswith((f"{SENSOR_API_ENDPOINT}/", AUTH_ENDPOINT))
             else f"{API_ENDPOINT}/{path}",
             headers=headers,
             params=params,
