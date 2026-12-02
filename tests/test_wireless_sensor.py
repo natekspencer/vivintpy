@@ -1,10 +1,12 @@
 """Test the wireless sensor."""
 
-from typing import Any
+from typing import Any, cast
+from unittest.mock import MagicMock
 
 import pytest
 
-from vivintpy.devices import get_device_class
+from vivintpy.devices import VivintDevice, get_device_class
+from vivintpy.devices.alarm_panel import AlarmPanel
 from vivintpy.devices.wireless_sensor import WirelessSensor
 from vivintpy.enums import DeviceType, EquipmentCode, EquipmentType, SensorType
 
@@ -74,6 +76,41 @@ def test_unknown_equipment_type_without_eqt() -> None:
     """Test a sensor with no "eqt" and an unmapped code has an unknown type."""
     sensor = WirelessSensor(security_sensor_data(ec=4000))
     assert sensor.equipment_type == EquipmentType.UNKNOWN
+
+
+def panel_with(*devices: VivintDevice) -> AlarmPanel:
+    """Return an alarm panel with the given devices."""
+    panel = MagicMock(spec=AlarmPanel)
+    panel.devices = list(devices)
+    return cast(AlarmPanel, panel)
+
+
+def test_hidden_sensor_without_serial_has_no_parent() -> None:
+    """Test a hidden sensor with no serial doesn't match other serial-less devices."""
+    other = WirelessSensor(security_sensor_data(_id=31))
+    panel = panel_with(other)
+
+    sensor = WirelessSensor(security_sensor_data(hidden=True), panel)
+    panel.devices.append(sensor)
+    sensor.update_data({"s": True})
+
+    assert sensor.parent is None
+    assert not sensor.is_subdevice
+
+
+def test_hidden_sensor_parent_by_serial() -> None:
+    """Test a hidden sensor's parent is the other device with its serial."""
+    parent = VivintDevice({"_id": 31, "ser": 1234})
+    panel = panel_with(VivintDevice({"_id": 32}))
+
+    sensor = WirelessSensor(security_sensor_data(hidden=True, ser=1234), panel)
+    panel.devices.append(sensor)
+    sensor.update_data({"s": True})
+    assert sensor.parent is None
+
+    panel.devices.append(parent)
+    sensor.update_data({"s": False})
+    assert sensor.parent is parent
 
 
 def test_reported_equipment_type_is_used() -> None:

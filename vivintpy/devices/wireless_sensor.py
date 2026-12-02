@@ -87,10 +87,16 @@ class WirelessSensor(BypassTamperDevice, VivintDevice):
         self.__update_parent()
 
     def __update_parent(self) -> None:
-        if self.data.get(Attributes.HIDDEN) and self._parent is None:
+        if (
+            self.data.get(Attributes.HIDDEN)
+            and self._parent is None
+            and (serial_number := self.serial_number) is not None
+        ):
             self._parent = first_or_none(
                 self.alarm_panel.devices,
-                lambda parent: parent.serial_number == self.serial_number,
+                lambda parent: (
+                    parent is not self and parent.serial_number == serial_number
+                ),
             )
 
     async def set_bypass(self, bypass: bool) -> None:
