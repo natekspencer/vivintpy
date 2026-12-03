@@ -264,6 +264,28 @@ async def test_set_chime_rejects_unknown(chime: int) -> None:
     api.set_sensor_chime.assert_not_awaited()
 
 
+async def test_enable_chime_uses_sound_just_set() -> None:
+    """Turning the chime on uses a sound set before the panel reported it."""
+    sensor, api = create_sensor(che=True, ch=1)
+    await sensor.set_chime(SensorChime.MELODY)
+    await sensor.disable_chime()
+    api.set_sensor_chime.reset_mock()
+
+    await sensor.enable_chime()
+    api.set_sensor_chime.assert_awaited_once_with(PANEL_ID, DEVICE_ID, 8)
+
+
+async def test_enable_chime_uses_sound_panel_reports_after() -> None:
+    """A sound the panel reports after one was set is the one turning on uses."""
+    sensor, api = create_sensor(che=True, ch=1)
+    await sensor.set_chime(SensorChime.MELODY)
+    sensor.update_data({"ch": SensorChime.PIANO.value, "che": False})
+    api.set_sensor_chime.reset_mock()
+
+    await sensor.enable_chime()
+    api.set_sensor_chime.assert_awaited_once_with(PANEL_ID, DEVICE_ID, 5)
+
+
 async def test_disable_chime() -> None:
     """Turning the chime off sends no sound."""
     sensor, api = create_sensor(che=True, ch=1)

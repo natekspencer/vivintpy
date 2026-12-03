@@ -27,6 +27,8 @@ class WirelessSensor(BypassTamperDevice, VivintDevice):
 
     def __init__(self, data: dict, alarm_panel: AlarmPanel | None = None) -> None:
         """Initialize a wireless sesnor."""
+        # the last sound sent, until the panel reports a sound again
+        self._sent_chime: int | None = None
         super().__init__(data=data, alarm_panel=alarm_panel)
         self.__update_parent()
         if (
@@ -110,10 +112,12 @@ class WirelessSensor(BypassTamperDevice, VivintDevice):
         await self.api.set_sensor_chime(
             self.alarm_panel.id, self.id, None if chime is None else int(chime)
         )
+        if chime is not None:
+            self._sent_chime = int(chime)
 
     async def enable_chime(self) -> None:
         """Turn the chime on, with its last sound or the traditional doorbell."""
-        chime = self.chime
+        chime: SensorChime | int | None = self._sent_chime or self.chime
         if chime in (None, SensorChime.UNKNOWN):
             chime = SensorChime.TRADITIONAL_DOORBELL
         await self.set_chime(chime)
@@ -138,6 +142,8 @@ class WirelessSensor(BypassTamperDevice, VivintDevice):
     def update_data(self, new_val: dict, override: bool = False) -> None:
         """Update entity's raw data."""
         super().update_data(new_val=new_val, override=override)
+        if Attributes.CHIME in new_val:
+            self._sent_chime = None
         self.__update_parent()
 
     def __update_parent(self) -> None:
