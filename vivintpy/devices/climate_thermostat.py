@@ -141,6 +141,13 @@ class ClimateThermostat(Thermostat):
         components.update({component.id: component for component in device.components})
         del merged.components[:]
         merged.components.extend(components.values())
+        if device.is_online and not any(
+            component.WhichOneof("value") == "online" for component in device.components
+        ):
+            # the update says online without an `online` component to say so
+            for component in merged.components:
+                if component.WhichOneof("value") == "online":
+                    component.online.value = True
         self._device = merged
         self._set_manufacturer()
         self.update_data(self._build_data(merged, self.alarm_panel))
@@ -197,6 +204,11 @@ class ClimateThermostat(Thermostat):
     @property
     def is_online(self) -> bool:
         """Return `True` if the thermostat is online."""
+        # the `online` component is present whenever the service reports it, so it can
+        # say `False` in an update where the device's own flag would only be omitted
+        online = self._component("online")
+        if online is not None:
+            return bool(online.value)
         return bool(self._device.is_online)
 
     @property
@@ -351,10 +363,11 @@ class ClimateThermostat(Thermostat):
         for _, _, component, _ in requests:
             self._component_id(component)
 
-        if heat is not None or cool is not None:
-            await self.set_set_points(heat=heat, cool=cool)
+        # the modes go first, as a set point may only be accepted in the new mode
         for method, request_type, component, fields in requests:
             await self._send(method, request_type, component, **fields)
+        if heat is not None or cool is not None:
+            await self.set_set_points(heat=heat, cool=cool)
 
     async def set_set_points(
         self, heat: float | None = None, cool: float | None = None

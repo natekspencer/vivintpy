@@ -25,7 +25,6 @@ from .exceptions import (
     VivintSkyApiAuthenticationError,
     VivintSkyApiError,
     VivintSkyApiMfaRequiredError,
-    VivintSkyClimateAuthenticationError,
 )
 from .proto import climate_pb2
 from .spacemonkey import SpaceMonkeyDvr, find_dvr_service_id
@@ -50,6 +49,8 @@ CLIMATE_RETRY_MAX = 300
 CLIMATE_REFRESH_DELAY = 2
 # the shortest time between asking the service for a full listing
 CLIMATE_RESYNC_INTERVAL = 60
+# how long a refresh doesn't ask again after finding a system without thermostats
+CLIMATE_EMPTY_RECHECK = 600
 _PANEL_DEVICE_URN = re.compile(r"^urn:vivint:panel:(\d+):(\d+)$")
 
 
@@ -82,6 +83,8 @@ class System(Entity):
         self._climate_stopped = False
         self._climate_stops = 0
         self._climate_resync = False
+        self._climate_empty_until: float | None = None
+        self._climate_sign_in_failed = False
         self._climate_resync_timer: asyncio.TimerHandle | None = None
         self._climate_resynced_at: float | None = None
 
@@ -130,7 +133,7 @@ class System(Entity):
                 self.alarm_panels.append(AlarmPanel(panel_data, self))
 
         await self._close_stale_dvrs()
-        await self.load_climate_devices()
+        await self.refresh_climate_devices()
 
     def _refresh_dvr(self, system_data: dict) -> None:
         """Create, replace or drop the DVR when the system's DVR service changed."""
@@ -183,41 +186,74 @@ class System(Entity):
             and self._climate_stream_connected
         )
 
-    async def load_climate_devices(self) -> None:
+    async def refresh_climate_devices(self) -> None:
+        """Load the thermostats as part of a refresh.
+
+        The thermostats are optional, so a rejected sign-in is logged instead of raised,
+        and a system that has none isn't asked again for a while.
+        """
+        if (
+            self._climate_empty_until is not None
+            and time.monotonic() < self._climate_empty_until
+        ):
+            return
+        try:
+            loaded = await self.load_climate_devices()
+        except VivintSkyApiMfaRequiredError:
+            raise
+        except VivintSkyApiAuthenticationError as err:
+            # the first failure of a run is worth reading, the repeats are not
+            _LOGGER.log(
+                logging.DEBUG if self._climate_sign_in_failed else logging.WARNING,
+                "Unable to load thermostats for system %s: %s",
+                self.id,
+                err,
+            )
+            self._climate_sign_in_failed = True
+            return
+        self._climate_sign_in_failed = False
+        if loaded:
+            self._climate_empty_until = (
+                None
+                if self._climate_thermostats()
+                else time.monotonic() + CLIMATE_EMPTY_RECHECK
+            )
+
+    async def load_climate_devices(self) -> bool:
         """Load the thermostats managed by the climate service.
 
         While real time updates are running they are the source of the thermostats,
-        so a load that finds them running, or that they overtake, is dropped.
+        so a load that finds them running, or that they overtake, is dropped. Return
+        `True` if the listing was applied.
         """
         # one load at a time, so an older response can't replace a newer one
         async with self._climate_lock:
             if self._climate_stopped or self.climate_updates_running:
-                return
+                return False
             messages, stops = self._climate_messages, self._climate_stops
             try:
                 devices = await self.api.get_climate_devices(self.id)
-            except VivintSkyApiMfaRequiredError:
+            except VivintSkyApiAuthenticationError:
                 raise
-            except VivintSkyApiAuthenticationError as err:
-                raise VivintSkyClimateAuthenticationError(str(err)) from err
             except (VivintSkyApiError, ClientError, TimeoutError) as err:
                 # the thermostats are optional, so the rest of a refresh carries on
                 _LOGGER.debug(
                     "Unable to load climate devices for system %s: %s", self.id, err
                 )
-                return
+                return False
             if (
                 self._climate_messages != messages
                 or self._climate_stops != stops
                 or self.climate_updates_running
             ):
                 _LOGGER.debug("Ignoring outdated climate devices for %s", self.id)
-                return
+                return False
             self._apply_climate_devices(
                 devices,
                 self._climate_thermostats().keys() - {d.id for d in devices},
                 snapshot=True,
             )
+            return True
 
     def start_climate_updates(self) -> None:
         """Receive thermostat updates in real time."""
@@ -303,6 +339,9 @@ class System(Entity):
                 # signing in again would fail the same way, and requests report it
                 _LOGGER.debug("Climate updates for system %s stopped: %s", self.id, err)
                 self._climate_stream_connected = False
+                if self._climate_resync_timer:
+                    self._climate_resync_timer.cancel()
+                    self._climate_resync_timer = None
                 return
             except Exception as err:  # noqa: BLE001
                 _LOGGER.debug("Climate updates for system %s stopped: %s", self.id, err)
@@ -364,7 +403,11 @@ class System(Entity):
     def _restart_climate_stream(self) -> None:
         """Reconnect the stream, which starts with a full listing."""
         self._climate_resync_timer = None
-        if self._climate_stopped or self._climate_task is None:
+        if (
+            self._climate_stopped
+            or self._climate_task is None
+            or self._climate_task.done()
+        ):
             return
         self._climate_resynced_at = time.monotonic()
         # the replacement says it is connected when its first response arrives
