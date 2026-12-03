@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 
 from ..const import WirelessSensorAttribute as Attributes
-from ..enums import DeviceType, EquipmentCode, EquipmentType, SensorType
+from ..enums import DeviceType, EquipmentCode, EquipmentType, SensorChime, SensorType
 from ..utils import first_or_none
 from . import BypassTamperDevice, VivintDevice
 from .alarm_panel import AlarmPanel
@@ -27,6 +27,8 @@ class WirelessSensor(BypassTamperDevice, VivintDevice):
 
     def __init__(self, data: dict, alarm_panel: AlarmPanel | None = None) -> None:
         """Initialize a wireless sesnor."""
+        # the last sound sent, until the panel reports a sound again
+        self._sent_chime: int | None = None
         super().__init__(data=data, alarm_panel=alarm_panel)
         self.__update_parent()
         if (
@@ -82,6 +84,49 @@ class WirelessSensor(BypassTamperDevice, VivintDevice):
         return bool(self.data.get(Attributes.STATE))
 
     @property
+    def chime_enabled(self) -> bool | None:
+        """Return `True` if the sensor chimes when it opens, or `None` if unknown."""
+        if (enabled := self.data.get(Attributes.CHIME_ENABLED)) is None:
+            return None
+        return bool(enabled)
+
+    @property
+    def chime(self) -> SensorChime | None:
+        """
+        Return the sound the sensor chimes with, or `None` if unknown.
+
+        The sound is kept while the chime is off, so it's what turning it on uses.
+        """
+        if (chime := self.data.get(Attributes.CHIME)) is None:
+            return None
+        return SensorChime(chime)
+
+    async def set_chime(self, chime: SensorChime | int | None) -> None:
+        """
+        Set the sound the sensor chimes with, which turns the chime on.
+
+        `None` turns the chime off instead, keeping its sound.
+        """
+        if chime is not None and int(chime) < 1:
+            raise ValueError(f"{chime!r} is not a sound the sensor can chime with")
+        await self.api.set_sensor_chime(
+            self.alarm_panel.id, self.id, None if chime is None else int(chime)
+        )
+        if chime is not None:
+            self._sent_chime = int(chime)
+
+    async def enable_chime(self) -> None:
+        """Turn the chime on, with its last sound or the traditional doorbell."""
+        chime: SensorChime | int | None = self._sent_chime or self.chime
+        if chime in (None, SensorChime.UNKNOWN):
+            chime = SensorChime.TRADITIONAL_DOORBELL
+        await self.set_chime(chime)
+
+    async def disable_chime(self) -> None:
+        """Turn the chime off, keeping its sound."""
+        await self.set_chime(None)
+
+    @property
     def is_valid(self) -> bool:
         """Return `True` if the wireless sensor is valid."""
         return (
@@ -97,6 +142,8 @@ class WirelessSensor(BypassTamperDevice, VivintDevice):
     def update_data(self, new_val: dict, override: bool = False) -> None:
         """Update entity's raw data."""
         super().update_data(new_val=new_val, override=override)
+        if Attributes.CHIME in new_val:
+            self._sent_chime = None
         self.__update_parent()
 
     def __update_parent(self) -> None:

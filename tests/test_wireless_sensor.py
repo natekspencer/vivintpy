@@ -1,12 +1,14 @@
 """Test the wireless sensor."""
 
 import asyncio
+import json
 import logging
 from typing import Any, cast
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+from vivintpy.api import VivintSkyApi
 from vivintpy.devices import VivintDevice, get_device_class
 from vivintpy.devices.alarm_panel import DEVICE_DISCOVERED, AlarmPanel
 from vivintpy.devices.wireless_sensor import WirelessSensor
@@ -15,8 +17,11 @@ from vivintpy.enums import (
     DeviceType,
     EquipmentCode,
     EquipmentType,
+    SensorChime,
     SensorType,
 )
+from vivintpy.exceptions import VivintSkyApiError
+from vivintpy.system import System
 
 from .test_alarm_panel import create_system
 
@@ -172,3 +177,187 @@ def test_reported_equipment_type_is_used() -> None:
     """Test a reported "eqt" takes precedence over the equipment code."""
     sensor = WirelessSensor(security_sensor_data(eqt=EquipmentType.WATER.value))
     assert sensor.equipment_type == EquipmentType.WATER
+
+
+PANEL_ID = 1234567890123456
+PARTITION_ID = 1
+DEVICE_ID = 23
+
+
+def create_sensor(**data: Any) -> tuple[WirelessSensor, MagicMock]:
+    """Return a door sensor on a panel, with `data` added, and its mocked API."""
+    api = MagicMock()
+    api.set_sensor_chime = AsyncMock()
+    system = System(
+        {
+            "system": {
+                "panid": PANEL_ID,
+                "u": [],
+                "par": [
+                    {
+                        "panid": PANEL_ID,
+                        "parid": PARTITION_ID,
+                        "s": 1,
+                        "d": [
+                            {
+                                "_id": DEVICE_ID,
+                                "t": "wireless_sensor",
+                                "n": "Front Door",
+                                "ser": 111111,
+                                "ec": 655,
+                                "eqt": 1,
+                                "set": 1,
+                                **data,
+                            }
+                        ],
+                    }
+                ],
+            }
+        },
+        api,
+        name="Home",
+        is_admin=True,
+    )
+    sensor = system.alarm_panels[0].devices[0]
+    assert isinstance(sensor, WirelessSensor)
+    return sensor, api
+
+
+def test_chime() -> None:
+    """The chime's state and sound come from the sensor's data."""
+    sensor, _ = create_sensor(che=True, ch=5)
+    assert sensor.chime_enabled is True
+    assert sensor.chime is SensorChime.PIANO
+
+
+def test_chime_off_keeps_sound() -> None:
+    """Turning the chime off keeps the sound it had."""
+    sensor, _ = create_sensor(che=True, ch=5)
+    sensor.update_data({"che": False})
+    assert sensor.chime_enabled is False
+    assert sensor.chime is SensorChime.PIANO
+
+
+def test_chime_unknown() -> None:
+    """A sensor without chime data reports neither, and new sounds are unknown."""
+    sensor, _ = create_sensor()
+    assert sensor.chime_enabled is None
+    assert sensor.chime is None
+
+    sensor.update_data({"ch": 99})
+    assert sensor.chime is SensorChime.UNKNOWN
+
+
+async def test_set_chime() -> None:
+    """Setting a sound sends it for the sensor on its panel."""
+    sensor, api = create_sensor(che=False, ch=1)
+    await sensor.set_chime(SensorChime.MELODY)
+    api.set_sensor_chime.assert_awaited_once_with(PANEL_ID, DEVICE_ID, 8)
+
+
+@pytest.mark.parametrize("chime", [SensorChime.UNKNOWN, 0])
+async def test_set_chime_rejects_unknown(chime: int) -> None:
+    """A sound the sensor can't chime with isn't sent."""
+    sensor, api = create_sensor(che=True, ch=1)
+    with pytest.raises(ValueError, match="not a sound"):
+        await sensor.set_chime(chime)
+    api.set_sensor_chime.assert_not_awaited()
+
+
+async def test_enable_chime_uses_sound_just_set() -> None:
+    """Turning the chime on uses a sound set before the panel reported it."""
+    sensor, api = create_sensor(che=True, ch=1)
+    await sensor.set_chime(SensorChime.MELODY)
+    await sensor.disable_chime()
+    api.set_sensor_chime.reset_mock()
+
+    await sensor.enable_chime()
+    api.set_sensor_chime.assert_awaited_once_with(PANEL_ID, DEVICE_ID, 8)
+
+
+async def test_enable_chime_uses_sound_panel_reports_after() -> None:
+    """A sound the panel reports after one was set is the one turning on uses."""
+    sensor, api = create_sensor(che=True, ch=1)
+    await sensor.set_chime(SensorChime.MELODY)
+    sensor.update_data({"ch": SensorChime.PIANO.value, "che": False})
+    api.set_sensor_chime.reset_mock()
+
+    await sensor.enable_chime()
+    api.set_sensor_chime.assert_awaited_once_with(PANEL_ID, DEVICE_ID, 5)
+
+
+async def test_disable_chime() -> None:
+    """Turning the chime off sends no sound."""
+    sensor, api = create_sensor(che=True, ch=1)
+    await sensor.disable_chime()
+    api.set_sensor_chime.assert_awaited_once_with(PANEL_ID, DEVICE_ID, None)
+
+
+@pytest.mark.parametrize(
+    ("data", "expected"),
+    [
+        ({"che": False, "ch": 11}, 11),
+        ({"che": False}, 1),
+        ({"che": False, "ch": 99}, 1),
+    ],
+)
+async def test_enable_chime(data: dict, expected: int) -> None:
+    """Turning the chime on keeps its sound, or uses the traditional doorbell."""
+    sensor, api = create_sensor(**data)
+    await sensor.enable_chime()
+    api.set_sensor_chime.assert_awaited_once_with(PANEL_ID, DEVICE_ID, expected)
+
+
+def create_api(status: int = 200) -> tuple[VivintSkyApi, MagicMock]:
+    """Return an API with a valid session and the session's mocked put."""
+    session = MagicMock()
+    session.closed = False
+    resp = MagicMock()
+    resp.status = status
+    resp.content_type = "application/json"
+    resp.json = AsyncMock(return_value={})
+    resp.raise_for_status = MagicMock()
+    resp.__aenter__ = AsyncMock(return_value=resp)
+    resp.__aexit__ = AsyncMock(return_value=False)
+    session.put = AsyncMock(return_value=resp)
+    api = VivintSkyApi("user", refresh_token="refresh", client_session=session)
+    api._VivintSkyApi__token = {"access_token": "access"}  # type: ignore[attr-defined]
+    return api, session.put
+
+
+@pytest.mark.parametrize(
+    ("chime", "body"),
+    [(3, {"chime": 3}), (None, {"chime_enabled": False})],
+)
+async def test_api_sets_sensor_chime(chime: int | None, body: dict) -> None:
+    """The API puts the chime to the sensor API with the token."""
+    api, put = create_api()
+    with patch.object(api, "is_session_valid", return_value=True):
+        await api.set_sensor_chime(PANEL_ID, DEVICE_ID, chime)
+
+    put.assert_awaited_once()
+    assert put.await_args.args[0] == (
+        f"https://www.vivintsky.com/sensor-api/v2/system/{PANEL_ID}/sensors/{DEVICE_ID}"
+    )
+    assert json.loads(put.await_args.kwargs["data"]) == body
+    assert put.await_args.kwargs["headers"]["Authorization"] == "Bearer access"
+
+
+async def test_api_keeps_token_with_vivint() -> None:
+    """A URL to another host goes under the API instead of getting the token."""
+    api, put = create_api()
+    with patch.object(api, "is_session_valid", return_value=True):
+        await api._VivintSkyApi__put("https://example.com/x")  # type: ignore[attr-defined]
+    assert (
+        put.await_args.args[0] == "https://www.vivintsky.com/api/https://example.com/x"
+    )
+
+
+async def test_api_raises_when_chime_not_set() -> None:
+    """The API raises when the sensor API doesn't accept the chime."""
+    api, _ = create_api(status=204)
+    with (
+        patch.object(api, "is_session_valid", return_value=True),
+        pytest.raises(VivintSkyApiError, match="Failed to set sensor chime"),
+    ):
+        await api.set_sensor_chime(PANEL_ID, DEVICE_ID, 3)
