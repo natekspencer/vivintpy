@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import time
 from collections.abc import AsyncIterator, Callable
 from typing import Any
@@ -37,8 +38,8 @@ from vivintpy.enums import (
 from vivintpy.exceptions import (
     VivintSkyApiAuthenticationError,
     VivintSkyApiError,
+    VivintSkyApiMfaRequiredError,
     VivintSkyApiRateLimitError,
-    VivintSkyClimateAuthenticationError,
 )
 from vivintpy.proto import climate_pb2, climate_pb2_grpc
 from vivintpy.system import System
@@ -331,10 +332,11 @@ class Servicer(climate_pb2_grpc.ClimatePublicServicer):
     def __init__(self) -> None:
         self.metadata: list[dict[str, str]] = []
         self.reject_first = False
+        self.reject_always = False
 
     async def GetClimateDevices(self, request: Any, context: Any) -> Any:
         self.metadata.append(dict(context.invocation_metadata()))
-        if self.reject_first and len(self.metadata) == 1:
+        if self.reject_always or (self.reject_first and len(self.metadata) == 1):
             await context.abort(grpc.StatusCode.UNAUTHENTICATED, "expired")
         if request.system_id != SYSTEM_ID:
             await context.abort(grpc.StatusCode.PERMISSION_DENIED, "wrong system")
@@ -347,7 +349,7 @@ class Servicer(climate_pb2_grpc.ClimatePublicServicer):
         self, request: Any, context: Any
     ) -> AsyncIterator[Any]:
         self.metadata.append(dict(context.invocation_metadata()))
-        if self.reject_first and len(self.metadata) == 1:
+        if self.reject_always or (self.reject_first and len(self.metadata) == 1):
             await context.abort(grpc.StatusCode.UNAUTHENTICATED, "expired")
         yield climate_pb2.GetClimateDevicesStreamingResponse(
             climate_devices=[make_device()]
@@ -1657,10 +1659,10 @@ async def test_metadata_waits_for_a_sign_in_and_reports_a_missing_token() -> Non
     api = make_api()
     api._VivintSkyApi__token = None  # type: ignore[attr-defined]
 
-    async def connect(*_args: Any) -> dict:
-        return {}
+    async def sign_in(*_args: Any) -> None:
+        """Finish without storing a token."""
 
-    api.connect = connect  # type: ignore[method-assign,assignment]
+    api._VivintSkyApi__get_vivintsky_session = sign_in  # type: ignore[attr-defined]
 
     with pytest.raises(VivintSkyApiAuthenticationError):
         await api._climate_metadata()
@@ -1736,108 +1738,213 @@ async def test_restarting_the_stream_clears_the_connected_flag() -> None:
     await system.stop_climate_updates()
 
 
-@pytest.mark.asyncio
-async def test_climate_authentication_failure_does_not_stop_other_systems() -> None:
-    """Test later systems refresh, and the error reaches the caller afterwards."""
-    refreshed: list[int] = []
+def online_component(value: bool) -> climate_pb2.Component:
+    """Return an `online` component."""
+    return climate_pb2.Component(
+        id=f"{DEVICE_URN}:online", online=Component.Online(value=value)
+    )
 
-    def fake_system(system_id: int, error: Exception | None) -> MagicMock:
-        system = MagicMock()
-        system.id = system_id
 
-        async def refresh() -> None:
-            refreshed.append(system_id)
-            if error:
-                raise error
+def test_online_component_marks_a_thermostat_offline_from_a_partial_update(
+    system: System,
+) -> None:
+    """Test a component says `False` where the device's own flag would be omitted."""
+    device = make_device()
+    device.components.append(online_component(True))
+    system.update_climate_devices([device], snapshot=True)
+    thermostat = system.alarm_panels[0].devices[0]
+    assert thermostat.is_online  # type: ignore[attr-defined]
 
-        system.refresh = refresh
-        return system
+    system.update_climate_devices(
+        [climate_pb2.ClimateDevice(id=DEVICE_URN, components=[online_component(False)])]
+    )
+    assert not thermostat.is_online  # type: ignore[attr-defined]
 
-    account = Account("user", client_session=MagicMock())
-    account.systems = [
-        fake_system(1, VivintSkyClimateAuthenticationError("rejected")),
-        fake_system(2, None),
-    ]
-    data = {
-        AuthUserAttribute.USERS: {
-            UserAttribute.SYSTEM: [
-                {SystemAttribute.PANEL_ID: 1},
-                {SystemAttribute.PANEL_ID: 2},
-            ]
-        }
-    }
-
-    with pytest.raises(VivintSkyClimateAuthenticationError):
-        await account.refresh(data)
-
-    assert refreshed == [1, 2]
+    system.update_climate_devices(
+        [climate_pb2.ClimateDevice(id=DEVICE_URN, is_online=True)]
+    )
+    assert thermostat.is_online  # type: ignore[attr-defined]
 
 
 @pytest.mark.asyncio
-async def test_panel_authentication_failure_still_stops_the_refresh() -> None:
-    """Test a rejected sign-in in the panel calls propagates at once."""
-    refreshed: list[int] = []
+async def test_second_rejection_raises_an_authentication_error_and_pauses(
+    service: Servicer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Test a climate service that rejects the new token too doesn't cause more sign-ins."""
+    service.reject_always = True
+    api = make_api()
+    sign_ins = []
 
-    def fake_system(system_id: int, error: Exception | None) -> MagicMock:
-        system = MagicMock()
-        system.id = system_id
+    async def reauthenticate(_metadata: Any) -> None:
+        sign_ins.append(True)
 
-        async def refresh() -> None:
-            refreshed.append(system_id)
-            if error:
-                raise error
-
-        system.refresh = refresh
-        return system
-
-    account = Account("user", client_session=MagicMock())
-    account.systems = [
-        fake_system(1, VivintSkyApiAuthenticationError("rejected")),
-        fake_system(2, None),
-    ]
-    data = {
-        AuthUserAttribute.USERS: {
-            UserAttribute.SYSTEM: [
-                {SystemAttribute.PANEL_ID: 1},
-                {SystemAttribute.PANEL_ID: 2},
-            ]
-        }
-    }
+    monkeypatch.setattr(api, "_reauthenticate", reauthenticate)
 
     with pytest.raises(VivintSkyApiAuthenticationError):
-        await account.refresh(data)
+        await api.get_climate_devices(SYSTEM_ID)
+    assert sign_ins == [True]
 
-    assert refreshed == [1]
+    with pytest.raises(VivintSkyApiAuthenticationError):
+        await api.get_climate_devices(SYSTEM_ID)
+    with pytest.raises(VivintSkyApiAuthenticationError):
+        [update async for update in api.stream_climate_devices(SYSTEM_ID)]
+    assert sign_ins == [True]
 
 
 @pytest.mark.asyncio
-async def test_load_reports_a_rejected_sign_in_as_a_climate_error() -> None:
-    """Test a load wraps an authentication failure so a refresh can tell it apart."""
+async def test_stream_stops_retrying_when_the_service_keeps_rejecting_the_token(
+    service: Servicer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Test the stream raises an authentication error once its retry is rejected."""
+    service.reject_always = True
+    api = make_api()
+
+    async def reauthenticate(_metadata: Any) -> None:
+        """Pretend to sign in."""
+
+    monkeypatch.setattr(api, "_reauthenticate", reauthenticate)
+
+    with pytest.raises(VivintSkyApiAuthenticationError):
+        [update async for update in api.stream_climate_devices(SYSTEM_ID)]
+
+
+@pytest.mark.asyncio
+async def test_metadata_renews_only_the_session() -> None:
+    """Test an expired token is replaced without the rest of a full connect."""
+    api = make_api()
+    api._VivintSkyApi__token["id_token"] = jwt.encode(  # type: ignore[attr-defined]
+        {"exp": int(time.time()) - 600}, "k" * 32
+    )
+    calls = []
+
+    async def sign_in(*_args: Any) -> None:
+        calls.append("session")
+        api._VivintSkyApi__token = {  # type: ignore[attr-defined]
+            "access_token": "fresh",
+            "id_token": jwt.encode({"exp": int(time.time()) + 3600}, "k" * 32),
+        }
+
+    async def connect(*_args: Any) -> dict:
+        calls.append("connect")
+        return {}
+
+    api._VivintSkyApi__get_vivintsky_session = sign_in  # type: ignore[attr-defined]
+    api.connect = connect  # type: ignore[method-assign,assignment]
+
+    assert await api._climate_metadata() == [("authorization", "Bearer fresh")]
+    assert calls == ["session"]
+
+
+@pytest.mark.asyncio
+async def test_refresh_logs_a_rejected_climate_sign_in_instead_of_raising(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test a thermostat sign-in failure doesn't fail a refresh, and warns once."""
 
     class Api(FakeApi):
         async def get_climate_devices(self, system_id: int) -> list[Any]:
             raise VivintSkyApiAuthenticationError("rejected")
 
-    with pytest.raises(VivintSkyClimateAuthenticationError):
-        await make_system(Api()).load_climate_devices()
+    caplog.set_level(logging.DEBUG)
+    system = make_system(Api())
+
+    await system.refresh_climate_devices()
+    await system.refresh_climate_devices()
+
+    assert [r.levelname for r in caplog.records if "thermostats" in r.message] == [
+        "WARNING",
+        "DEBUG",
+    ]
 
 
-def test_update_that_omits_the_online_flag_does_not_make_a_thermostat_offline(
+@pytest.mark.asyncio
+async def test_refresh_still_raises_when_a_code_is_needed() -> None:
+    """Test a refresh doesn't hide that multi-factor authentication is needed."""
+
+    class Api(FakeApi):
+        async def get_climate_devices(self, system_id: int) -> list[Any]:
+            raise VivintSkyApiMfaRequiredError("code needed")
+
+    with pytest.raises(VivintSkyApiMfaRequiredError):
+        await make_system(Api()).refresh_climate_devices()
+
+
+@pytest.mark.asyncio
+async def test_refresh_does_not_ask_again_for_a_while_when_there_are_no_thermostats(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Test a system found to have no thermostats is skipped by the next refreshes."""
+
+    class Api(FakeApi):
+        loads = 0
+
+        async def get_climate_devices(self, system_id: int) -> list[Any]:
+            self.loads += 1
+            return []
+
+    api = Api()
+    system = make_system(api)
+
+    await system.refresh_climate_devices()
+    await system.refresh_climate_devices()
+    assert api.loads == 1
+
+    monkeypatch.setattr("vivintpy.system.CLIMATE_EMPTY_RECHECK", 0)
+    system._climate_empty_until = 0
+    await system.refresh_climate_devices()
+    assert api.loads == 2
+
+
+@pytest.mark.asyncio
+async def test_refresh_keeps_asking_when_there_are_thermostats() -> None:
+    """Test a system with thermostats is loaded on every refresh."""
+
+    class Api(FakeApi):
+        loads = 0
+
+        async def get_climate_devices(self, system_id: int) -> list[Any]:
+            self.loads += 1
+            return [make_device()]
+
+    api = Api()
+    system = make_system(api)
+
+    await system.refresh_climate_devices()
+    await system.refresh_climate_devices()
+
+    assert api.loads == 2
+
+
+@pytest.mark.asyncio
+async def test_pending_resync_does_not_restart_a_stream_that_ended() -> None:
+    """Test a stream that stopped on a rejected sign-in isn't restarted by a timer."""
+    system = make_system(FakeApi())
+
+    async def ended() -> None:
+        return None
+
+    system._climate_task = asyncio.create_task(ended())
+    await system._climate_task
+    done = system._climate_task
+
+    system._restart_climate_stream()
+
+    assert system._climate_task is done
+
+
+@pytest.mark.asyncio
+async def test_set_state_sends_the_mode_before_the_set_points(
     system: System, thermostat: ClimateThermostat
 ) -> None:
-    """Test `False` is only believed from a full listing, as a missing flag reads so."""
-    assert thermostat.is_online
-
-    system.update_climate_devices(
-        [climate_pb2.ClimateDevice(id=DEVICE_URN, name="Den")]
+    """Test a mode change reaches the thermostat before a set point for that mode."""
+    await thermostat.set_state(
+        **{
+            ThermostatAttribute.OPERATING_MODE: OperatingMode.HEAT,
+            ThermostatAttribute.HEAT_SET_POINT: 21.0,
+        }
     )
-    assert thermostat.is_online
-    assert thermostat.name == "Den"
 
-    offline = make_device()
-    offline.is_online = False
-    system.update_climate_devices([offline])
-    assert thermostat.is_online
-
-    system.update_climate_devices([offline], snapshot=True)
-    assert not thermostat.is_online
+    assert [method for method, _ in system.api.requests] == [  # type: ignore[attr-defined]
+        "SetOperatingMode",
+        "SetHeatSetpoint",
+    ]

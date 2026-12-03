@@ -6,6 +6,7 @@ import asyncio
 import json
 import logging
 import ssl
+import time
 import urllib.parse
 import warnings
 from collections.abc import AsyncGenerator, Callable
@@ -53,6 +54,8 @@ AUTH_ENDPOINT = "https://id.vivint.com"
 GRPC_ENDPOINT = "grpc.vivintsky.com:50051"
 SERVICE_TIMEOUT = 30
 CLIMATE_TIMEOUT = 20
+# how long a rejected sign-in is trusted before the climate service is tried again
+CLIMATE_REAUTH_PAUSE = 300
 CLIMATE_STREAM_OPTIONS = (
     ("grpc.keepalive_time_ms", 60_000),
     ("grpc.keepalive_timeout_ms", 20_000),
@@ -98,6 +101,7 @@ class VivintSkyApi:
         self.__mfa_pending = False
         self.__mfa_type = "code"
         self.__token: dict | None = None
+        self.__climate_rejected_at: float | None = None
 
     @property
     def tokens(self) -> dict:
@@ -995,15 +999,12 @@ class VivintSkyApi:
                     )
                     async for response in call:
                         received = True
+                        self.__climate_rejected_at = None
                         yield response
                 return
             except grpc.aio.AioRpcError as err:
-                if (
-                    attempt == 1
-                    and not received
-                    and err.code() == grpc.StatusCode.UNAUTHENTICATED
-                ):
-                    await self._reauthenticate(metadata)
+                if not received and err.code() == grpc.StatusCode.UNAUTHENTICATED:
+                    await self._retry_after_rejection(attempt, metadata)
                     continue
                 raise VivintSkyApiError(
                     _describe_rpc_error("GetClimateDevicesStreaming", err)
@@ -1023,8 +1024,8 @@ class VivintSkyApi:
                         request, metadata=metadata, timeout=CLIMATE_TIMEOUT
                     )
             except grpc.aio.AioRpcError as err:
-                if attempt == 1 and err.code() == grpc.StatusCode.UNAUTHENTICATED:
-                    await self._reauthenticate(metadata)
+                if err.code() == grpc.StatusCode.UNAUTHENTICATED:
+                    await self._retry_after_rejection(attempt, metadata)
                     continue
                 if err.code() == grpc.StatusCode.RESOURCE_EXHAUSTED:
                     raise VivintSkyApiRateLimitError(
@@ -1033,7 +1034,28 @@ class VivintSkyApi:
                 raise VivintSkyApiError(_describe_rpc_error(method, err)) from err
             # the response has device names, serial numbers and network details
             _LOGGER.debug("Response received from %s", method)
+            self.__climate_rejected_at = None
             return response
+
+    async def _retry_after_rejection(
+        self, attempt: int, metadata: list[tuple[str, str]]
+    ) -> None:
+        """Sign in again after the climate service rejected the token, so it is retried.
+
+        If it rejects the new token too, or did so recently, raise an authentication
+        error without signing in, so that polling doesn't replace the refresh token
+        again and again.
+        """
+        now = time.monotonic()
+        if attempt > 1:
+            self.__climate_rejected_at = now
+        if self.__climate_rejected_at is not None and (
+            attempt > 1 or now - self.__climate_rejected_at < CLIMATE_REAUTH_PAUSE
+        ):
+            raise VivintSkyApiAuthenticationError(
+                "The climate service rejected the Vivint sign-in"
+            )
+        await self._reauthenticate(metadata)
 
     async def _reauthenticate(self, metadata: list[tuple[str, str]]) -> None:
         """Sign in again after the service rejected the token in `metadata`.
@@ -1046,18 +1068,23 @@ class VivintSkyApi:
             token = self.__token
             if not token or token.get("access_token") != rejected:
                 return
-            try:
-                await self.__get_vivintsky_session(self.__username, self.__password)
-            except VivintSkyApiMfaRequiredError:
-                self.__mfa_password = self.__password
-                raise
+            await self.__renew_session()
+
+    async def __renew_session(self) -> None:
+        """Replace the session, which the caller holds the session lock for."""
+        try:
+            await self.__get_vivintsky_session(self.__username, self.__password)
+        except VivintSkyApiMfaRequiredError:
+            self.__mfa_password = self.__password
+            raise
 
     async def _climate_metadata(self) -> list[tuple[str, str]]:
-        """Return the call metadata for the climate service, reauthenticating if needed."""
-        if not self.is_session_valid():
-            await self.connect()
-        # a sign-in clears the token while it replaces it, so wait for any to finish
+        """Return the call metadata for the climate service, renewing the session."""
+        # only the session is renewed, as the climate service needs nothing else, and
+        # waiting for the lock also waits for a sign-in in progress
         async with self.__session_lock:
+            if not self.is_session_valid():
+                await self.__renew_session()
             token = self.__token
         if token is None:
             raise VivintSkyApiAuthenticationError("Not signed in to Vivint")
