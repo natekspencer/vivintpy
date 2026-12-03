@@ -157,6 +157,8 @@ class AlarmPanelAttribute(VivintDeviceAttribute):
     MAC_ADDRESS = "pmac"
     PARTITION_ID = "parid"
     UNREGISTERED = "ureg"
+    # on the physical panel device
+    WIFI_AP_MAC = "wifi_ap_mac"
 
 
 class CameraAttribute(VivintDeviceAttribute):
