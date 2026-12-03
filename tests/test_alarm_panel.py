@@ -444,3 +444,48 @@ async def test_get_history_with_an_invalid_response(
     ):
         await api.get_history(SYSTEM_ID)
     await api.disconnect()
+
+
+@pytest.mark.parametrize(
+    ("partition", "panel_device", "expected"),
+    [
+        ({"pmac": "02:00:00:00:00:01"}, {}, "02:00:00:00:00:01"),
+        (
+            {"pmac": "02:00:00:00:00:01"},
+            {"wifi_ap_mac": "02:00:00:00:00:02"},
+            "02:00:00:00:00:01",
+        ),
+        ({}, {"wifi_ap_mac": "02:00:00:00:00:02"}, "02:00:00:00:00:02"),
+        ({}, {}, None),
+    ],
+)
+def test_mac_address(partition: dict, panel_device: dict, expected: str | None) -> None:
+    """Test the MAC address falls back to the physical panel's Wi-Fi MAC."""
+    system = System(
+        {
+            "system": {
+                "panid": SYSTEM_ID,
+                "u": [],
+                "par": [
+                    {
+                        "panid": SYSTEM_ID,
+                        "parid": 1,
+                        "s": ArmedState.DISARMED.value,
+                        "d": [
+                            {
+                                "_id": 10,
+                                "panid": SYSTEM_ID,
+                                "t": "primary_touch_link_device",
+                                **panel_device,
+                            }
+                        ],
+                        **partition,
+                    }
+                ],
+            }
+        },
+        MagicMock(),
+        name="Home",
+        is_admin=True,
+    )
+    assert system.alarm_panels[0].mac_address == expected

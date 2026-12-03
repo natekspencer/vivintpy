@@ -84,9 +84,13 @@ class AlarmPanel(VivintDevice):
         return self.system.name
 
     @property
-    def mac_address(self) -> str:
+    def mac_address(self) -> str | None:
         """Panel's MAC Address."""
-        return str(self.data[Attribute.MAC_ADDRESS])
+        if mac := self.data.get(Attribute.MAC_ADDRESS):
+            return str(mac)
+        if self.__panel and (mac := self.__panel.data.get(Attribute.WIFI_AP_MAC)):
+            return str(mac)
+        return None
 
     @property
     def manufacturer(self) -> str:
