@@ -6,6 +6,7 @@ import logging
 from datetime import UTC, datetime
 from enum import IntEnum
 from typing import cast
+from urllib.parse import quote
 
 from ..const import CameraAttribute as Attribute
 from ..const import PanelCredentialAttribute
@@ -57,6 +58,12 @@ CAMERA_INFO_MAP = {
     "vivotek_hd400w_camera_device": ("Vivotek", "Outdoor Camera v2 (HD400W)"),
     "vivotek_hdp450_camera_device": ("Vivotek", "Outdoor Camera (HDP450)"),
 }
+
+
+def _with_credentials(url: str, username: str, password: str) -> str:
+    """Return a URL with credentials, encoded so any character in them works."""
+    scheme, rest = url.split("://", 1)
+    return f"{scheme}://{quote(str(username), safe='')}:{quote(str(password), safe='')}@{rest}"
 
 
 class RtspUrlType(IntEnum):
@@ -146,42 +153,94 @@ class Camera(VivintDevice):
             self.alarm_panel.id, self.alarm_panel.partition_id, self.id
         )
 
-    async def get_thumbnail_url(self) -> str | None:
-        """Return the latest camera thumbnail URL."""
-        # Sometimes this date field comes back with a "Z" at the end
-        # and sometimes it doesn't, so let's just safely remove it.
-        camera_thumbnail_date = datetime.strptime(
-            self.data[Attribute.CAMERA_THUMBNAIL_DATE].replace("Z", ""),
-            "%Y-%m-%dT%H:%M:%S.%f",
-        ).astimezone(UTC)
-        thumbnail_timestamp = int(camera_thumbnail_date.timestamp() * 1000)
+    @property
+    def thumbnail_date(self) -> datetime | None:
+        """Return when the latest camera thumbnail was taken, if there is one.
 
+        The date may or may not have fractional seconds and a trailing "Z".
+        """
+        if not (value := self.data.get(Attribute.CAMERA_THUMBNAIL_DATE)):
+            return None
+        try:
+            date = datetime.fromisoformat(value.removesuffix("Z"))
+        except (TypeError, ValueError):
+            _LOGGER.debug("%s has an invalid thumbnail date: %s", self.name, value)
+            return None
+        return date.replace(tzinfo=UTC) if date.tzinfo is None else date
+
+    async def get_thumbnail_url(self) -> str | None:
+        """Return the latest camera thumbnail URL, if there is a thumbnail."""
+        if not (thumbnail_date := self.thumbnail_date):
+            return None
         return await self.api.get_camera_thumbnail_url(
             self.alarm_panel.id,
             self.alarm_panel.partition_id,
             self.id,
-            thumbnail_timestamp,
+            int(thumbnail_date.timestamp() * 1000),
         )
 
     def get_rtsp_access_url(
         self, access_type: RtspUrlType = RtspUrlType.LOCAL, hd: bool = True
     ) -> str | None:
-        """Return the rtsp URL for the camera."""
+        """Return the rtsp URL for the camera, or None if it doesn't have one.
+
+        The external URL is the Vivint cloud's TLS one, as the app uses, so it starts
+        with rtsps://. Cameras without it get the older plain rtsp:// one.
+        """
         if access_type == RtspUrlType.LOCAL:
-            return (
-                f"rtsp://{self.data[Attribute.USERNAME]}:{self.data[Attribute.PASSWORD]}@{self.ip_address}:{self.data[Attribute.CAMERA_IP_PORT]}/{self.data[Attribute.CAMERA_DIRECT_STREAM_PATH if hd else Attribute.CAMERA_DIRECT_STREAM_PATH_STANDARD]}"
-                if self.data[Attribute.CAMERA_DIRECT_AVAILABLE]
-                and self.data.get(Attribute.ACTUAL_TYPE) not in SKIP_DIRECT
-                else None
+            if not self.data.get(Attribute.CAMERA_DIRECT_AVAILABLE) or (
+                self.data.get(Attribute.ACTUAL_TYPE) in SKIP_DIRECT
+            ):
+                return None
+            path = self.data[
+                Attribute.CAMERA_DIRECT_STREAM_PATH
+                if hd
+                else Attribute.CAMERA_DIRECT_STREAM_PATH_STANDARD
+            ]
+            return _with_credentials(
+                f"rtsp://{self.ip_address}:{self.data[Attribute.CAMERA_IP_PORT]}/{path}",
+                self.data[Attribute.USERNAME],
+                self.data[Attribute.PASSWORD],
             )
         if not (credentials := self.alarm_panel.credentials):
             _LOGGER.error(
                 "You must call `get_panel_credentials` before getting the RTSP url via the panel or Vivint cloud."
             )
             return None
-        _type = "i" if access_type == RtspUrlType.PANEL else "e"
-        url = self.data[f"c{_type}u{'' if hd else 's'}"][0]
-        return f"{url[:7]}{credentials[PanelCredentialAttribute.NAME]}:{credentials[PanelCredentialAttribute.PASSWORD]}@{url[7:]}"
+        if access_type == RtspUrlType.PANEL:
+            url = self._first_url(
+                Attribute.CAMERA_INTERNAL_STREAM_URL
+                if hd
+                else Attribute.CAMERA_INTERNAL_STREAM_URL_STANDARD
+            )
+        elif url := self._first_url(
+            Attribute.CAMERA_EXTERNAL_TLS_STREAM_URL
+            if hd
+            else Attribute.CAMERA_EXTERNAL_TLS_STREAM_URL_STANDARD
+        ):
+            # It says rtsp://, but the app always opens it over TLS, and plain
+            # RTSP is refused
+            url = "rtsps://" + url.split("://", 1)[-1]
+        else:
+            url = self._first_url(
+                Attribute.CAMERA_EXTERNAL_STREAM_URL
+                if hd
+                else Attribute.CAMERA_EXTERNAL_STREAM_URL_STANDARD
+            )
+        if not url:
+            return None
+        return _with_credentials(
+            url,
+            credentials[PanelCredentialAttribute.NAME],
+            credentials[PanelCredentialAttribute.PASSWORD],
+        )
+
+    def _first_url(self, key: str) -> str | None:
+        """Return the first URL the camera's data lists under a key, if any."""
+        urls = self.data.get(key)
+        if isinstance(urls, str):
+            return urls or None
+        return urls[0] if urls else None
 
     async def get_rtsp_url(
         self,
