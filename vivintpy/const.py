@@ -169,6 +169,14 @@ class CameraAttribute(VivintDeviceAttribute):
     CAMERA_DIRECT_STREAM_PATH = "cdp"
     CAMERA_DIRECT_STREAM_PATH_STANDARD = "cdps"
     CAMERA_EXTEND_CHIME_ENABLED = "cex"
+    # Stream URLs through the Vivint cloud. The app uses only the TLS ones
+    CAMERA_EXTERNAL_STREAM_URL = "ceu"
+    CAMERA_EXTERNAL_STREAM_URL_STANDARD = "ceus"
+    CAMERA_EXTERNAL_TLS_STREAM_URL = "cetu"
+    CAMERA_EXTERNAL_TLS_STREAM_URL_STANDARD = "cetus"
+    # Stream URLs through the panel
+    CAMERA_INTERNAL_STREAM_URL = "ciu"
+    CAMERA_INTERNAL_STREAM_URL_STANDARD = "cius"
     CAMERA_IP_ADDRESS = "caip"
     CAMERA_IP_PORT = "cap"
     CAMERA_MAC = "cmac"
