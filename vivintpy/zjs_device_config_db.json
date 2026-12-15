@@ -12911,7 +12911,122 @@
     "label": "10002020-13X",
     "manufacturer": "SimonTech S.L.U"
   },
+  "0x0267:0x0007:0x002f": {
+    "description": "S100 Rocker iO for Dimmer",
+    "label": "10002020-13X",
+    "manufacturer": "SimonTech S.L.U"
+  },
+  "0x0267:0x0007:0x0034": {
+    "description": "S100 Rocker iO for Dimmer",
+    "label": "10002020-13X",
+    "manufacturer": "SimonTech S.L.U"
+  },
+  "0x0267:0x0007:0x012b": {
+    "description": "S100 Rocker iO for Dimmer",
+    "label": "10002020-13X",
+    "manufacturer": "SimonTech S.L.U"
+  },
+  "0x0267:0x0007:0x0153": {
+    "description": "S100 Rocker iO for Dimmer",
+    "label": "10002020-13X",
+    "manufacturer": "SimonTech S.L.U"
+  },
+  "0x0267:0x0007:0x0154": {
+    "description": "S100 Rocker iO for Dimmer",
+    "label": "10002020-13X",
+    "manufacturer": "SimonTech S.L.U"
+  },
+  "0x0267:0x0007:0x0155": {
+    "description": "S100 Rocker iO for Dimmer",
+    "label": "10002020-13X",
+    "manufacturer": "SimonTech S.L.U"
+  },
+  "0x0267:0x0007:0x0160": {
+    "description": "S100 Rocker iO for Dimmer",
+    "label": "10002020-13X",
+    "manufacturer": "SimonTech S.L.U"
+  },
+  "0x0267:0x0007:0x0162": {
+    "description": "S100 Rocker iO for Dimmer",
+    "label": "10002020-13X",
+    "manufacturer": "SimonTech S.L.U"
+  },
+  "0x0267:0x0007:0x0163": {
+    "description": "S100 Rocker iO for Dimmer",
+    "label": "10002020-13X",
+    "manufacturer": "SimonTech S.L.U"
+  },
+  "0x0267:0x0007:0x0164": {
+    "description": "S100 Rocker iO for Dimmer",
+    "label": "10002020-13X",
+    "manufacturer": "SimonTech S.L.U"
+  },
+  "0x0267:0x0007:0x0165": {
+    "description": "S100 Rocker iO for Dimmer",
+    "label": "10002020-13X",
+    "manufacturer": "SimonTech S.L.U"
+  },
+  "0x0267:0x0007:0x0166": {
+    "description": "S100 Rocker iO for Dimmer",
+    "label": "10002020-13X",
+    "manufacturer": "SimonTech S.L.U"
+  },
+  "0x0267:0x0007:0x0181": {
+    "description": "S100 Rocker iO for Dimmer",
+    "label": "10002020-13X",
+    "manufacturer": "SimonTech S.L.U"
+  },
+  "0x0267:0x0007:0x0183": {
+    "description": "S100 Rocker iO for Dimmer",
+    "label": "10002020-13X",
+    "manufacturer": "SimonTech S.L.U"
+  },
+  "0x0267:0x0007:0x0184": {
+    "description": "S100 Rocker iO for Dimmer",
+    "label": "10002020-13X",
+    "manufacturer": "SimonTech S.L.U"
+  },
+  "0x0267:0x0007:0x0185": {
+    "description": "S100 Rocker iO for Dimmer",
+    "label": "10002020-13X",
+    "manufacturer": "SimonTech S.L.U"
+  },
   "0x0267:0x0007:0x01ba": {
+    "description": "S100 Rocker iO for Dimmer",
+    "label": "10002020-13X",
+    "manufacturer": "SimonTech S.L.U"
+  },
+  "0x0267:0x0007:0x01bb": {
+    "description": "S100 Rocker iO for Dimmer",
+    "label": "10002020-13X",
+    "manufacturer": "SimonTech S.L.U"
+  },
+  "0x0267:0x0007:0x01d1": {
+    "description": "S100 Rocker iO for Dimmer",
+    "label": "10002020-13X",
+    "manufacturer": "SimonTech S.L.U"
+  },
+  "0x0267:0x0007:0x01d6": {
+    "description": "S100 Rocker iO for Dimmer",
+    "label": "10002020-13X",
+    "manufacturer": "SimonTech S.L.U"
+  },
+  "0x0267:0x0007:0x01eb": {
+    "description": "S100 Rocker iO for Dimmer",
+    "label": "10002020-13X",
+    "manufacturer": "SimonTech S.L.U"
+  },
+  "0x0267:0x0007:0x01f4": {
+    "description": "S100 Rocker iO for Dimmer",
+    "label": "10002020-13X",
+    "manufacturer": "SimonTech S.L.U"
+  },
+  "0x0267:0x0007:0x01f5": {
+    "description": "S100 Rocker iO for Dimmer",
+    "label": "10002020-13X",
+    "manufacturer": "SimonTech S.L.U"
+  },
+  "0x0267:0x0007:0x01f6": {
     "description": "S100 Rocker iO for Dimmer",
     "label": "10002020-13X",
     "manufacturer": "SimonTech S.L.U"
@@ -16681,5 +16796,5 @@
     "label": "BW8120",
     "manufacturer": "Remotec"
   },
-  "updated_at": "2026-12-08T04:33:01.430465"
+  "updated_at": "2026-12-15T12:07:57.119158"
 }
