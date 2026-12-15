@@ -318,18 +318,12 @@ class VivintSkyApi:
         self, panel_id: int, device_id: int, device_type: str
     ) -> None:
         """Reboot a camera."""
-
-        async def _callback(
-            stub: beam_pb2_grpc.BeamStub, metadata: list[tuple[str, str]]
-        ) -> Message:
-            return await stub.RebootCamera(
-                beam_pb2.RebootCameraRequest(  # pylint: disable=no-member
-                    panel_id=panel_id, device_id=device_id, device_type=device_type
-                ),
-                metadata=metadata,
-            )
-
-        await self._send_grpc(_callback)
+        await self._send_grpc(
+            "RebootCamera",
+            beam_pb2.RebootCameraRequest(  # pylint: disable=no-member
+                panel_id=panel_id, device_id=device_id, device_type=device_type
+            ),
+        )
 
     async def reboot_panel(self, panel_id: int) -> None:
         """Reboot a panel."""
@@ -380,54 +374,36 @@ class VivintSkyApi:
         self, panel_id: int, device_id: int, state: bool
     ) -> None:
         """Set the camera to be used as a doorbell chime extender."""
-
-        async def _callback(
-            stub: beam_pb2_grpc.BeamStub, metadata: list[tuple[str, str]]
-        ) -> Message:
-            return await stub.SetUseAsDoorbellChimeExtender(
-                beam_pb2.SetUseAsDoorbellChimeExtenderRequest(  # pylint: disable=no-member
-                    panel_id=panel_id,
-                    device_id=device_id,
-                    use_as_doorbell_chime_extender=state,
-                ),
-                metadata=metadata,
-            )
-
-        await self._send_grpc(_callback)
+        await self._send_grpc(
+            "SetUseAsDoorbellChimeExtender",
+            beam_pb2.SetUseAsDoorbellChimeExtenderRequest(  # pylint: disable=no-member
+                panel_id=panel_id,
+                device_id=device_id,
+                use_as_doorbell_chime_extender=state,
+            ),
+        )
 
     async def set_camera_privacy_mode(
         self, panel_id: int, device_id: int, state: bool
     ) -> None:
         """Set the camera privacy mode."""
-
-        async def _callback(
-            stub: beam_pb2_grpc.BeamStub, metadata: list[tuple[str, str]]
-        ) -> Message:
-            return await stub.SetCameraPrivacyMode(
-                beam_pb2.SetCameraPrivacyModeRequest(  # pylint: disable=no-member
-                    panel_id=panel_id, device_id=device_id, privacy_mode=state
-                ),
-                metadata=metadata,
-            )
-
-        await self._send_grpc(_callback)
+        await self._send_grpc(
+            "SetCameraPrivacyMode",
+            beam_pb2.SetCameraPrivacyModeRequest(  # pylint: disable=no-member
+                panel_id=panel_id, device_id=device_id, privacy_mode=state
+            ),
+        )
 
     async def set_camera_deter_mode(
         self, panel_id: int, device_id: int, state: bool
     ) -> None:
         """Set the camera deter mode."""
-
-        async def _callback(
-            stub: beam_pb2_grpc.BeamStub, metadata: list[tuple[str, str]]
-        ) -> Message:
-            return await stub.SetDeterOverride(
-                beam_pb2.SetDeterOverrideRequest(  # pylint: disable=no-member
-                    panel_id=panel_id, device_id=device_id, enabled=state
-                ),
-                metadata=metadata,
-            )
-
-        await self._send_grpc(_callback)
+        await self._send_grpc(
+            "SetDeterOverride",
+            beam_pb2.SetDeterOverrideRequest(  # pylint: disable=no-member
+                panel_id=panel_id, device_id=device_id, enabled=state
+            ),
+        )
 
     async def set_garage_door_state(
         self, panel_id: int, partition_id: int, device_id: int, state: int
@@ -991,19 +967,22 @@ class VivintSkyApi:
             resp.raise_for_status()
             return None
 
-    async def _send_grpc(
-        self,
-        callback: Callable[[beam_pb2_grpc.BeamStub, list[tuple[str, str]]], Message],
-    ) -> None:
-        """Send gRPC."""
-        assert self.is_session_valid()
+    async def _send_grpc(self, method: str, request: Message) -> None:
+        """Send a request to the Beam gRPC service, signing in again if necessary."""
+        if not self.is_session_valid():
+            await self.connect()
         assert self.__token
+        metadata = [("token", self.__token["access_token"])]
         creds = grpc.ssl_channel_credentials()
-
-        async with grpc.aio.secure_channel(GRPC_ENDPOINT, credentials=creds) as channel:
-            stub: beam_pb2_grpc.BeamStub = beam_pb2_grpc.BeamStub(channel)  # type: ignore
-            response = await callback(stub, [("token", self.__token["access_token"])])
-            _LOGGER.debug("Response received: %s", str(response))
+        try:
+            async with grpc.aio.secure_channel(
+                GRPC_ENDPOINT, credentials=creds
+            ) as channel:
+                stub = beam_pb2_grpc.BeamStub(channel)  # type: ignore
+                response = await getattr(stub, method)(request, metadata=metadata)
+        except grpc.aio.AioRpcError as err:
+            raise VivintSkyGrpcError(method, err.code(), err.details()) from err
+        _LOGGER.debug("Response received from %s: %s", method, response)
 
 
 def _describe_authorization_failure(
