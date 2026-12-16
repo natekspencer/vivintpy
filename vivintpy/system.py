@@ -87,6 +87,8 @@ class System(Entity):
         self._climate_sign_in_failed = False
         self._climate_resync_timer: asyncio.TimerHandle | None = None
         self._climate_resynced_at: float | None = None
+        for alarm_panel in self.alarm_panels:
+            self._watch_for_thermostats(alarm_panel)
 
     @property
     def dvr(self) -> SpaceMonkeyDvr | None:
@@ -130,9 +132,12 @@ class System(Entity):
             if alarm_panel:
                 alarm_panel.refresh(panel_data)
             else:
-                self.alarm_panels.append(AlarmPanel(panel_data, self))
+                alarm_panel = AlarmPanel(panel_data, self)
+                self.alarm_panels.append(alarm_panel)
+                self._watch_for_thermostats(alarm_panel)
 
         await self._close_stale_dvrs()
+        self._remove_duplicate_thermostats()
         await self.refresh_climate_devices()
 
     def _refresh_dvr(self, system_data: dict) -> None:
@@ -185,6 +190,16 @@ class System(Entity):
             and not self._climate_task.done()
             and self._climate_stream_connected
         )
+
+    def _watch_for_thermostats(self, alarm_panel: AlarmPanel) -> None:
+        """Check for duplicates when a panel reports a new device."""
+        alarm_panel.on(
+            DEVICE_DISCOVERED, lambda _: self._remove_duplicate_thermostats()
+        )
+
+    def _remove_duplicate_thermostats(self) -> None:
+        """Remove climate thermostats that the panel now reports itself."""
+        self._apply_climate_devices([], set(), snapshot=False)
 
     async def refresh_climate_devices(self) -> None:
         """Load the thermostats as part of a refresh.

@@ -7,7 +7,7 @@ import logging
 import time
 from collections.abc import AsyncIterator, Callable
 from typing import Any
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import aiohttp
 import grpc
@@ -378,7 +378,7 @@ async def service(monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[Servicer]:
 
 def make_api() -> VivintSkyApi:
     """Return an API that holds a valid session."""
-    api = VivintSkyApi("user", "password", client_session=MagicMock())
+    api = VivintSkyApi("user", "password", client_session=MagicMock(closed=False))
     api._VivintSkyApi__token = {  # type: ignore[attr-defined]
         "access_token": "access",
         "id_token": jwt.encode({"exp": int(time.time()) + 3600}, "k" * 32),
@@ -455,12 +455,17 @@ async def test_stream_reauthenticates(
 
     async def reauthenticate(_metadata: Any) -> None:
         logins.append(True)
+        api._VivintSkyApi__token["access_token"] = "fresh"  # type: ignore[attr-defined]
 
     monkeypatch.setattr(api, "_reauthenticate", reauthenticate)
 
     updates = [update async for update in api.stream_climate_devices(SYSTEM_ID)]
     assert logins == [True]
     assert len(updates) == 2
+    assert [m["authorization"] for m in service.metadata] == [
+        "Bearer access",
+        "Bearer fresh",
+    ]
 
 
 @pytest.mark.asyncio
@@ -1966,3 +1971,148 @@ async def test_set_state_sends_the_mode_before_the_set_points(
         "SetOperatingMode",
         "SetHeatSetpoint",
     ]
+
+
+@pytest.mark.parametrize(
+    ("state", "expected"),
+    [
+        (Component.OperatingState.State.IDLE, OperatingState.IDLE),
+        (Component.OperatingState.State.UNSPECIFIED, OperatingState.UNKNOWN),
+    ],
+)
+def test_only_an_idle_state_reads_as_idle(
+    system: System, state: Any, expected: OperatingState
+) -> None:
+    """Test a state the service didn't specify isn't reported as idle."""
+    device = climate_pb2.ClimateDevice(
+        id=DEVICE_URN,
+        components=[
+            climate_pb2.Component(
+                id=f"{DEVICE_URN}:state",
+                operating_state=Component.OperatingState(current_state=state),
+            )
+        ],
+    )
+    system.update_climate_devices([device], snapshot=True)
+
+    assert system.alarm_panels[0].devices[0].operating_state == expected  # type: ignore[attr-defined]
+
+
+@pytest.mark.asyncio
+async def test_set_state_without_set_points_sends_nothing(
+    system: System,
+) -> None:
+    """Test a set point the thermostat can't take stops the mode change too."""
+    device = make_device()
+    kept = [c for c in device.components if c.WhichOneof("value") != "setpoints"]
+    del device.components[:]
+    device.components.extend(kept)
+    system.update_climate_devices([device], snapshot=True)
+    thermostat = system.alarm_panels[0].devices[0]
+
+    with pytest.raises(ValueError, match="setpoints"):
+        await thermostat.set_state(  # type: ignore[attr-defined]
+            **{
+                ThermostatAttribute.OPERATING_MODE: OperatingMode.HEAT,
+                ThermostatAttribute.HEAT_SET_POINT: 21.0,
+            }
+        )
+
+    assert not system.api.requests  # type: ignore[attr-defined]
+
+
+@pytest.mark.parametrize(("rejected_at", "kept"), [(50.0, None), (150.0, 150.0)])
+def test_only_a_later_request_ends_the_pause(
+    rejected_at: float, kept: float | None
+) -> None:
+    """Test a request started before a rejection doesn't cancel its pause."""
+    api = make_api()
+    api._VivintSkyApi__climate_rejected_at = rejected_at  # type: ignore[attr-defined]
+
+    api._end_climate_pause(started=100.0)
+
+    assert api._VivintSkyApi__climate_rejected_at == kept  # type: ignore[attr-defined]
+
+
+@pytest.mark.asyncio
+async def test_climate_calls_are_refused_once_the_session_is_closed() -> None:
+    """Test a thermostat kept after a disconnect can't be controlled."""
+    api = make_api()
+    api._VivintSkyApi__client_session.closed = True  # type: ignore[attr-defined]
+
+    with pytest.raises(VivintSkyApiError, match="closed"):
+        await api._climate_metadata()
+
+
+def test_panel_thermostat_that_appears_replaces_its_climate_twin(
+    system: System,
+) -> None:
+    """Test a panel discovery removes the duplicate without waiting for an update."""
+    urn = f"urn:vivint:panel:{SYSTEM_ID}:12"
+    system.update_climate_devices([make_device(id=urn)], snapshot=True)
+    panel = system.alarm_panels[0]
+    [climate] = panel.devices
+    legacy = Thermostat({"_id": 12, "panid": SYSTEM_ID}, panel)
+    panel.devices.append(legacy)
+
+    panel.emit(DEVICE_DISCOVERED, {"device": legacy})
+
+    assert panel.devices == [legacy]
+    assert climate not in panel.devices
+
+
+@pytest.mark.parametrize("stage", ["system_data", "climate"])
+@pytest.mark.asyncio
+async def test_refresh_stops_when_the_account_disconnects(stage: str) -> None:
+    """Test a refresh overtaken by a disconnect starts nothing afterwards."""
+    api = AsyncMock()
+    account = Account("user", client_session=MagicMock(closed=False))
+    account._api = api
+
+    async def disconnect_during(*_args: Any) -> Any:
+        account._Account__disconnects += 1  # type: ignore[attr-defined]
+        if stage == "system_data":
+            return {
+                "system": {
+                    "panid": SYSTEM_ID,
+                    "par": [{"panid": SYSTEM_ID, "parid": 1, "d": []}],
+                    "u": [],
+                }
+            }
+        return []
+
+    system_data = {
+        "system": {
+            "panid": SYSTEM_ID,
+            "par": [{"panid": SYSTEM_ID, "parid": 1, "d": []}],
+            "u": [],
+        }
+    }
+    api.get_system_data = AsyncMock(return_value=system_data)
+    api.get_climate_devices = AsyncMock(return_value=[])
+    if stage == "system_data":
+        api.get_system_data = AsyncMock(side_effect=disconnect_during)
+    else:
+        api.get_climate_devices = AsyncMock(side_effect=disconnect_during)
+    account._Account__subscribe_for_realtime_updates = True  # type: ignore[attr-defined]
+
+    with patch.object(System, "start_climate_updates") as start:
+        await account.refresh({"u": {"system": [{"panid": SYSTEM_ID}]}})
+
+    start.assert_not_called()
+    assert len(account.systems) == (0 if stage == "system_data" else 1)
+
+
+@pytest.mark.asyncio
+async def test_connect_reports_a_disconnect_during_the_device_load() -> None:
+    """Test `connect` doesn't return normally for a disconnected account."""
+    account = Account("user", client_session=MagicMock(closed=False))
+    account._api = AsyncMock()
+
+    async def refresh(*_args: Any) -> None:
+        account._Account__disconnects += 1  # type: ignore[attr-defined]
+
+    account.refresh = refresh  # type: ignore[method-assign,assignment]
+
+    with pytest.raises(VivintSkyApiError, match="disconnected"):
+        await account.connect(load_devices=True)

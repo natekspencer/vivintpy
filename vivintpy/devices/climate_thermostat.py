@@ -39,7 +39,7 @@ FAN_MODES = {
 FAN_MODE_NAMES = {mode: name for name, mode in FAN_MODES.items()}
 
 # `CapabilityType` has no 720-minute value, so that timer has no capability; it can still
-# be set with `set_state(fan_mode=FanMode.TIMER_720)`
+# be set with `set_state(**{Attribute.FAN_MODE: FanMode.TIMER_720})`
 FAN_TIMER_CAPABILITIES = {
     FanMode.TIMER_15: CapabilityType.FAN15_MINUTE,
     FanMode.TIMER_30: CapabilityType.FAN30_MINUTE,
@@ -52,6 +52,7 @@ FAN_TIMER_CAPABILITIES = {
 }
 
 OPERATING_STATES = {
+    "IDLE": OperatingState.IDLE,
     "HEATING": OperatingState.HEATING,
     "COOLING": OperatingState.COOLING,
     "FAN_ON": OperatingState.FAN_ON,
@@ -306,11 +307,15 @@ class ClimateThermostat(Thermostat):
             return OperatingState.UNKNOWN
         return OPERATING_STATES.get(
             _enum_name(Component.OperatingState.State, state.current_state),
-            OperatingState.IDLE,
+            OperatingState.UNKNOWN,
         )
 
     async def set_state(self, **kwargs: Any) -> None:
-        """Set the state of the thermostat."""
+        """Set the state of the thermostat.
+
+        Each attribute is a separate request, apart from the two set points, so an
+        error can leave the earlier changes applied.
+        """
         heat = kwargs.pop(Attribute.HEAT_SET_POINT, None)
         cool = kwargs.pop(Attribute.COOL_SET_POINT, None)
         fan_mode = kwargs.pop(Attribute.FAN_MODE, None)
@@ -362,6 +367,8 @@ class ClimateThermostat(Thermostat):
             )
         for _, _, component, _ in requests:
             self._component_id(component)
+        if heat is not None or cool is not None:
+            self._component_id("setpoints")
 
         # the modes go first, as a set point may only be accepted in the new mode
         for method, request_type, component, fields in requests:

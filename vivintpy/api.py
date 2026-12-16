@@ -996,6 +996,7 @@ class VivintSkyApi:
         """Yield climate device updates for a system as they happen."""
         creds = grpc.ssl_channel_credentials()
         for attempt in (1, 2):
+            started = time.monotonic()
             metadata = [
                 *await self._climate_metadata(),
                 ("x-viv-system-id", str(system_id)),
@@ -1014,7 +1015,7 @@ class VivintSkyApi:
                     )
                     async for response in call:
                         received = True
-                        self.__climate_rejected_at = None
+                        self._end_climate_pause(started)
                         yield response
                 return
             except grpc.aio.AioRpcError as err:
@@ -1029,6 +1030,7 @@ class VivintSkyApi:
         """Send a request to the climate service and return its response."""
         creds = grpc.ssl_channel_credentials()
         for attempt in (1, 2):
+            started = time.monotonic()
             metadata = await self._climate_metadata()
             try:
                 async with grpc.aio.secure_channel(
@@ -1049,8 +1051,14 @@ class VivintSkyApi:
                 raise VivintSkyApiError(_describe_rpc_error(method, err)) from err
             # the response has device names, serial numbers and network details
             _LOGGER.debug("Response received from %s", method)
-            self.__climate_rejected_at = None
+            self._end_climate_pause(started)
             return response
+
+    def _end_climate_pause(self, started: float) -> None:
+        """Forget a rejection that a request started after it has got past."""
+        rejected_at = self.__climate_rejected_at
+        if rejected_at is not None and rejected_at < started:
+            self.__climate_rejected_at = None
 
     async def _retry_after_rejection(
         self, attempt: int, metadata: list[tuple[str, str]]
@@ -1095,6 +1103,9 @@ class VivintSkyApi:
 
     async def _climate_metadata(self) -> list[tuple[str, str]]:
         """Return the call metadata for the climate service, renewing the session."""
+        # gRPC doesn't use the client session, so honor its closing here
+        if self.__client_session.closed:
+            raise VivintSkyApiError("The client session has been closed")
         # only the session is renewed, as the climate service needs nothing else, and
         # waiting for the lock also waits for a sign-in in progress
         async with self.__session_lock:

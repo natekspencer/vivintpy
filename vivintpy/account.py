@@ -111,6 +111,8 @@ class Account:
         if self.__load_devices:
             _LOGGER.debug("Loading devices")
             await self.refresh(authuser_data)
+            if disconnects != self.__disconnects:
+                raise VivintSkyApiError("The account was disconnected while connecting")
 
     async def disconnect(self) -> None:
         """Disconnect from the API."""
@@ -172,6 +174,8 @@ class Account:
 
     async def refresh(self, authuser_data: dict | None = None) -> None:
         """Refresh the account."""
+        # a disconnect during a refresh ends it, so nothing is loaded or restarted
+        disconnects = self.__disconnects
         # make a call to vivint's authuser endpoint to get a list of all the system_accounts (locations) & panels if not supplied
         if not authuser_data:
             try:
@@ -193,8 +197,12 @@ class Account:
                         system.id == system_data[SystemAttribute.PANEL_ID]
                     ),
                 )
+                if disconnects != self.__disconnects:
+                    return
                 if system:
                     await system.refresh()
+                    if disconnects != self.__disconnects:
+                        return
                     if self.__subscribe_for_realtime_updates:
                         # a disconnect stops the stream but keeps the system
                         system.start_climate_updates()
@@ -202,6 +210,8 @@ class Account:
                     full_system_data = await self.api.get_system_data(
                         system_data[SystemAttribute.PANEL_ID]
                     )
+                    if disconnects != self.__disconnects:
+                        return
                     system = System(
                         data=full_system_data,
                         api=self.api,
@@ -210,6 +220,8 @@ class Account:
                     )
                     self.systems.append(system)
                     await system.refresh_climate_devices()
+                    if disconnects != self.__disconnects:
+                        return
                     if self.__subscribe_for_realtime_updates:
                         system.start_climate_updates()
 
