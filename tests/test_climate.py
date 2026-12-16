@@ -714,11 +714,13 @@ async def test_snapshot_does_not_undo_a_deletion_from_the_stream() -> None:
     devices = system.alarm_panels[0].devices
 
     load = asyncio.create_task(system.load_climate_devices())
-    await wait_for(api.started.is_set)
-    system.update_climate_devices([], [DEVICE_URN])
-    assert not devices
-    api.release.set()
-    await load
+    try:
+        await wait_for(api.started.is_set)
+        system.update_climate_devices([], [DEVICE_URN])
+        assert not devices
+    finally:
+        api.release.set()
+        await load
 
     assert not devices
 
@@ -732,11 +734,13 @@ async def test_snapshot_keeps_a_thermostat_the_stream_recreates() -> None:
     devices = system.alarm_panels[0].devices
 
     load = asyncio.create_task(system.load_climate_devices())
-    await wait_for(api.started.is_set)
-    system.update_climate_devices([], [DEVICE_URN])
-    system.update_climate_devices([make_device()], snapshot=True)
-    api.release.set()
-    await load
+    try:
+        await wait_for(api.started.is_set)
+        system.update_climate_devices([], [DEVICE_URN])
+        system.update_climate_devices([make_device()], snapshot=True)
+    finally:
+        api.release.set()
+        await load
 
     assert len(devices) == 1
 
@@ -854,10 +858,12 @@ async def test_snapshot_does_not_overwrite_a_newer_stream_update() -> None:
     thermostat = system.alarm_panels[0].devices[0]
 
     load = asyncio.create_task(system.load_climate_devices())
-    await wait_for(api.started.is_set)
-    system.update_climate_devices([make_device(name="Renamed")])
-    api.release.set()
-    await load
+    try:
+        await wait_for(api.started.is_set)
+        system.update_climate_devices([make_device(name="Renamed")])
+    finally:
+        api.release.set()
+        await load
 
     assert thermostat.name == "Renamed"
 
@@ -1015,10 +1021,12 @@ async def test_load_is_discarded_after_a_full_listing_from_the_stream() -> None:
     devices = system.alarm_panels[0].devices
 
     load = asyncio.create_task(system.load_climate_devices())
-    await wait_for(api.started.is_set)
-    system.update_climate_devices([], snapshot=True)
-    api.release.set()
-    await load
+    try:
+        await wait_for(api.started.is_set)
+        system.update_climate_devices([], snapshot=True)
+    finally:
+        api.release.set()
+        await load
 
     assert not devices
 
@@ -1036,10 +1044,12 @@ async def test_load_does_not_restore_a_component_a_full_listing_dropped() -> Non
     listing.components.extend(kept)
 
     load = asyncio.create_task(system.load_climate_devices())
-    await wait_for(api.started.is_set)
-    system.update_climate_devices([listing], snapshot=True)
-    api.release.set()
-    await load
+    try:
+        await wait_for(api.started.is_set)
+        system.update_climate_devices([listing], snapshot=True)
+    finally:
+        api.release.set()
+        await load
 
     assert thermostat._component("fan_setting") is None  # type: ignore[attr-defined]
 
@@ -1134,12 +1144,14 @@ async def test_stopped_system_does_not_schedule_a_follow_up_load(
     system.update_climate_devices([make_device()], snapshot=True)
 
     load = asyncio.create_task(system.load_climate_devices())
-    await wait_for(api.started.is_set)
-    system.update_climate_devices([], [DEVICE_URN])
-    system.update_climate_devices([make_device(name="Renamed")])
-    await system.stop_climate_updates()
-    api.release.set()
-    await load
+    try:
+        await wait_for(api.started.is_set)
+        system.update_climate_devices([], [DEVICE_URN])
+        system.update_climate_devices([make_device(name="Renamed")])
+        await system.stop_climate_updates()
+    finally:
+        api.release.set()
+        await load
     await asyncio.sleep(0.1)
 
     assert api.loads == 1
@@ -1233,10 +1245,12 @@ async def test_load_is_dropped_when_the_stream_reports_meanwhile() -> None:
     )
 
     load = asyncio.create_task(system.load_climate_devices())
-    await wait_for(api.started.is_set)
-    system.update_climate_devices([update])
-    api.release.set()
-    await load
+    try:
+        await wait_for(api.started.is_set)
+        system.update_climate_devices([update])
+    finally:
+        api.release.set()
+        await load
 
     assert thermostat.temperature == 25.0  # type: ignore[attr-defined]
     assert system.alarm_panels[0].devices == [thermostat]
@@ -1272,11 +1286,13 @@ async def test_load_is_dropped_when_the_stream_connects_meanwhile() -> None:
     system = make_system(api)
 
     load = asyncio.create_task(system.load_climate_devices())
-    await wait_for(api.started.is_set)
-    system._climate_stream_connected = True
-    system._climate_task = asyncio.create_task(asyncio.sleep(10))
-    api.release.set()
-    await load
+    try:
+        await wait_for(api.started.is_set)
+        system._climate_stream_connected = True
+        system._climate_task = asyncio.create_task(asyncio.sleep(10))
+    finally:
+        api.release.set()
+        await load
 
     assert not system.alarm_panels[0].devices
     await system.stop_climate_updates()
@@ -1566,11 +1582,13 @@ async def test_load_started_before_a_stop_is_discarded() -> None:
     system = make_system(api)
 
     load = asyncio.create_task(system.load_climate_devices())
-    await wait_for(api.started.is_set)
-    await system.stop_climate_updates()
-    system.start_climate_updates()
-    api.release.set()
-    await load
+    try:
+        await wait_for(api.started.is_set)
+        await system.stop_climate_updates()
+        system.start_climate_updates()
+    finally:
+        api.release.set()
+        await load
     await system.stop_climate_updates()
 
     assert not system.alarm_panels[0].devices
