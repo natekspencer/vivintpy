@@ -102,8 +102,14 @@ def load_pkcs12(data: bytes, password: str = "") -> Pkcs12Bundle:
     """
     try:
         return _load(data, password)
-    except (IndexError, OverflowError, TypeError, UnsupportedAlgorithm) as err:
-        # a missing element, an absurd size, or a key cryptography can't load
+    except (
+        IndexError,
+        OverflowError,
+        RecursionError,
+        TypeError,
+        UnsupportedAlgorithm,
+    ) as err:
+        # a missing element, an absurd size or depth, or a key cryptography can't load
         raise ValueError("Malformed or unsupported PKCS#12 bundle") from err
 
 

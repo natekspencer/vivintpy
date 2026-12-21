@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sys
 from pathlib import Path
 
 import pytest
@@ -203,6 +204,18 @@ def test_empty_mac_is_reported_as_unreadable() -> None:
 
     with pytest.raises(ValueError, match="Malformed"):
         load_pkcs12(pfx)
+    with pytest.raises(SpaceMonkeyError, match="could not be read"):
+        spacemonkey._build_ssl_context(pfx)  # pylint: disable=protected-access
+
+
+def test_deeply_nested_bundle_is_reported_as_unreadable() -> None:
+    """Test nesting past Python's recursion limit is a DVR error."""
+    nested = _der(0x04)
+    for _ in range(sys.getrecursionlimit() + 100):
+        nested = _der(0x24, nested)
+    content = _der(0x30, _oid("1.2.840.113549.1.7.1"), _der(0xA0, nested))
+    pfx = _der(0x30, _der(0x02, b"\x03"), content)
+
     with pytest.raises(SpaceMonkeyError, match="could not be read"):
         spacemonkey._build_ssl_context(pfx)  # pylint: disable=protected-access
 
