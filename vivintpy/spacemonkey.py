@@ -17,8 +17,8 @@ from typing import TYPE_CHECKING, Any, ParamSpec, TypeVar, cast
 
 import aiohttp
 from cryptography.hazmat.primitives import serialization
-from cryptography.hazmat.primitives.serialization import pkcs12
 
+from ._pkcs12 import load_pkcs12
 from .const import SystemAttribute, SystemServiceAttribute
 from .exceptions import SpaceMonkeyError, VivintError
 from .utils import from_microseconds
@@ -151,23 +151,28 @@ async def _read_json(resp: aiohttp.ClientResponse, what: str) -> Any:
 
 
 def _build_ssl_context(pkcs12_bytes: bytes) -> ssl.SSLContext:
-    """Build a TLS context that presents the client certificate to the DVR."""
+    """Build a TLS context that presents the client certificate to the DVR.
+
+    The bundle is read without parsing its certificates, as Space Monkey's have
+    serial numbers that cryptography is phasing out (see `_pkcs12`).
+    """
     try:
-        key, cert, chain = pkcs12.load_key_and_certificates(pkcs12_bytes, b"")
+        bundle = load_pkcs12(pkcs12_bytes)
     except ValueError as err:
         raise SpaceMonkeyError("The certificate bundle could not be read") from err
-    if key is None or cert is None:
+    if bundle.key is None or bundle.certificate is None:
         raise SpaceMonkeyError("The certificate bundle is missing its key or leaf")
-    if not chain:
+    if not bundle.authorities:
         raise SpaceMonkeyError("The certificate bundle is missing its authorities")
-    pem = key.private_bytes(
-        serialization.Encoding.PEM,
-        serialization.PrivateFormat.TraditionalOpenSSL,
-        serialization.NoEncryption(),
-    ) + cert.public_bytes(serialization.Encoding.PEM)
-    authorities = "".join(
-        c.public_bytes(serialization.Encoding.PEM).decode() for c in chain
+    pem = (
+        bundle.key.private_bytes(
+            serialization.Encoding.PEM,
+            serialization.PrivateFormat.TraditionalOpenSSL,
+            serialization.NoEncryption(),
+        )
+        + ssl.DER_cert_to_PEM_cert(bundle.certificate).encode()
     )
+    authorities = "".join(ssl.DER_cert_to_PEM_cert(c) for c in bundle.authorities)
 
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
     try:
