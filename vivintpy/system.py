@@ -192,10 +192,18 @@ class System(Entity):
         )
 
     def _watch_for_thermostats(self, alarm_panel: AlarmPanel) -> None:
-        """Check for duplicates when a panel reports a new device."""
-        alarm_panel.on(
-            DEVICE_DISCOVERED, lambda _: self._remove_duplicate_thermostats()
-        )
+        """Check for duplicates when a panel reports a thermostat of its own."""
+
+        def _on_discovered(event: dict) -> None:
+            device = event["device"]
+            # climate thermostats are announced while a listing is being applied,
+            # which removes any duplicates itself
+            if isinstance(device, Thermostat) and not isinstance(
+                device, ClimateThermostat
+            ):
+                self._remove_duplicate_thermostats()
+
+        alarm_panel.on(DEVICE_DISCOVERED, _on_discovered)
 
     def _remove_duplicate_thermostats(self) -> None:
         """Remove climate thermostats that the panel now reports itself."""

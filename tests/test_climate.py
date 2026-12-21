@@ -2061,6 +2061,25 @@ def test_panel_thermostat_that_appears_replaces_its_climate_twin(
     assert climate not in panel.devices
 
 
+def test_new_climate_thermostat_does_not_remove_a_duplicate_twice(
+    system: System,
+) -> None:
+    """Test a listing can add a thermostat while it replaces another's twin."""
+    urn = f"urn:vivint:panel:{SYSTEM_ID}:12"
+    system.update_climate_devices([make_device(id=urn)], snapshot=True)
+    panel = system.alarm_panels[0]
+    # added by the panel, which hasn't announced it yet
+    legacy = Thermostat({"_id": 12, "panid": SYSTEM_ID}, panel)
+    panel.devices.append(legacy)
+    deleted: list[dict] = []
+    panel.on(DEVICE_DELETED, deleted.append)
+
+    system.update_climate_devices([make_device(id=urn), make_device()], snapshot=True)
+
+    assert [device.id for device in panel.devices] == [12, DEVICE_URN]
+    assert len(deleted) == 1
+
+
 @pytest.mark.parametrize("stage", ["system_data", "climate"])
 @pytest.mark.asyncio
 async def test_refresh_stops_when_the_account_disconnects(stage: str) -> None:
