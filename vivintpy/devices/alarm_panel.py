@@ -50,6 +50,7 @@ class AlarmPanel(VivintDevice):
         super().__init__(data)
         self.devices: list[VivintDevice] = []
         self.unregistered_devices: dict[int, tuple] = {}
+        self._undiscovered_ids: set[int] = set()
         self.__changed_by: str | None = None
         self.__changed_by_message: str | None = None
 
@@ -341,12 +342,16 @@ class AlarmPanel(VivintDevice):
                     continue
 
                 if operation == PubNubOperatorAttribute.CREATE:
-                    if device_id in known_ids:
+                    if (
+                        device_id in known_ids
+                        and device_id not in self._undiscovered_ids
+                    ):
                         _LOGGER.debug(
                             "Device %s is already known, so it is not announced again",
                             device_id,
                         )
                     else:
+                        self._undiscovered_ids.discard(device_id)
                         add_async_job(self.handle_new_device, device_id)
                 else:
                     device = first_or_none(
@@ -371,6 +376,7 @@ class AlarmPanel(VivintDevice):
 
                     if operation == PubNubOperatorAttribute.DELETE:
                         self.devices.remove(device)
+                        self._undiscovered_ids.discard(device.id)
                         if raw_device_data is not None:
                             self.data[Attribute.DEVICES].remove(raw_device_data)
                         self.unregistered_devices[device.id] = (
@@ -397,6 +403,8 @@ class AlarmPanel(VivintDevice):
             self.refresh(data, new_device=True)
             self.emit(DEVICE_DISCOVERED, {"device": device})
         except VivintSkyApiError:
+            # a later create message for the device tries again
+            self._undiscovered_ids.add(device_id)
             _LOGGER.error("Error getting new device data for device %s", device_id)
 
     def __parse_data(self, data: dict, init: bool = False) -> None:

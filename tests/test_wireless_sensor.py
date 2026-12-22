@@ -231,6 +231,36 @@ async def test_created_sensors_in_one_message_are_each_announced() -> None:
     assert sorted(raw["_id"] for raw in panel.data["d"]) == [30, 31]
 
 
+async def test_created_sensor_is_announced_after_a_failed_fetch() -> None:
+    """Test a sensor whose data couldn't be fetched is announced on its next create."""
+    system = create_system(ArmedState.DISARMED)
+    panel = system.alarm_panels[0]
+    device_data = security_sensor_data(panid=panel.id)
+    partition = {"panid": panel.id, "parid": panel.partition_id, "d": [device_data]}
+    cast(MagicMock, system.api).get_device_data = AsyncMock(
+        side_effect=[VivintSkyApiError, {"system": {"par": [partition]}}]
+    )
+    discovered = MagicMock()
+    panel.on(DEVICE_DISCOVERED, discovered)
+    message = {"op": "c", "da": {"d": [device_data]}}
+
+    panel.handle_pubnub_message(message)
+    for _ in range(50):
+        if device_data["_id"] in panel._undiscovered_ids:
+            break
+        await asyncio.sleep(0.01)
+    discovered.assert_not_called()
+
+    panel.handle_pubnub_message(message)
+    for _ in range(50):
+        if discovered.called:
+            break
+        await asyncio.sleep(0.01)
+
+    discovered.assert_called_once()
+    assert not panel._undiscovered_ids
+
+
 @pytest.mark.parametrize(
     "devices_data",
     [
