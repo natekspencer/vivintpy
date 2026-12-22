@@ -403,8 +403,10 @@ class AlarmPanel(VivintDevice):
             self.refresh(data, new_device=True)
             self.emit(DEVICE_DISCOVERED, {"device": device})
         except VivintSkyApiError:
-            # a later create message for the device tries again
-            self._undiscovered_ids.add(device_id)
+            # a later create message for the device tries again, unless it was
+            # deleted and replaced while this lookup ran
+            if any(known is device for known in self.devices):
+                self._undiscovered_ids.add(device_id)
             _LOGGER.error("Error getting new device data for device %s", device_id)
 
     def __parse_data(self, data: dict, init: bool = False) -> None:

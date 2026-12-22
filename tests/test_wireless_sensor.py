@@ -261,6 +261,31 @@ async def test_created_sensor_is_announced_after_a_failed_fetch() -> None:
     assert not panel._undiscovered_ids
 
 
+async def test_failed_fetch_of_a_deleted_sensor_does_not_mark_its_replacement() -> None:
+    """Test a failed fetch for a deleted sensor leaves a replacement with its id alone."""
+    system = create_system(ArmedState.DISARMED)
+    panel = system.alarm_panels[0]
+    device_data = security_sensor_data(panid=panel.id)
+    fetch = asyncio.Event()
+
+    async def get_device_data(panel_id: int, device_id: int) -> dict:
+        await fetch.wait()
+        raise VivintSkyApiError
+
+    cast(MagicMock, system.api).get_device_data = get_device_data
+    panel.refresh({"d": [device_data]}, new_device=True)
+    lookup = asyncio.create_task(panel.handle_new_device(device_data["_id"]))
+    await asyncio.sleep(0)
+
+    panel.handle_pubnub_message({"op": "d", "da": {"d": [device_data]}})
+    panel.unregistered_devices.clear()
+    panel.refresh({"d": [security_sensor_data(panid=panel.id)]}, new_device=True)
+    fetch.set()
+    await asyncio.wait_for(lookup, timeout=5)
+
+    assert not panel._undiscovered_ids
+
+
 @pytest.mark.parametrize(
     "devices_data",
     [
