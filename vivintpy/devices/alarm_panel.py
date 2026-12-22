@@ -391,9 +391,9 @@ class AlarmPanel(VivintDevice):
 
     async def handle_new_device(self, device_id: int) -> None:
         """Handle a new device."""
+        device = first_or_none(self.devices, lambda device: device.id == device_id)
+        assert device
         try:
-            device = first_or_none(self.devices, lambda device: device.id == device_id)
-            assert device
             while not device.is_valid:
                 await asyncio.sleep(1)
                 if device.id in self.unregistered_devices:
@@ -403,11 +403,20 @@ class AlarmPanel(VivintDevice):
             self.refresh(data, new_device=True)
             self.emit(DEVICE_DISCOVERED, {"device": device})
         except VivintSkyApiError:
-            # a later create message for the device tries again, unless it was
-            # deleted and replaced while this lookup ran
-            if any(known is device for known in self.devices):
-                self._undiscovered_ids.add(device_id)
+            self._retry_discovery(device)
             _LOGGER.error("Error getting new device data for device %s", device_id)
+        except Exception:
+            self._retry_discovery(device)
+            raise
+
+    def _retry_discovery(self, device: VivintDevice) -> None:
+        """Let a later create message for a device try to discover it again.
+
+        A device that was deleted, and possibly replaced by one with the same id, while
+        its discovery ran is left alone.
+        """
+        if any(known is device for known in self.devices):
+            self._undiscovered_ids.add(device.id)
 
     def __parse_data(self, data: dict, init: bool = False) -> None:
         """Parse the alarm panel data."""
@@ -424,6 +433,10 @@ class AlarmPanel(VivintDevice):
                 device.update_data(device_data, override=True)
             else:
                 self.__parse_device_data(device_data=device_data)
+                if not init:
+                    # found after setup and not announced yet, so its create message
+                    # announces it, even when a refresh found it first
+                    self._undiscovered_ids.add(device_data[Attribute.ID])
 
         if data.get(Attribute.UNREGISTERED):
             self.unregistered_devices = {

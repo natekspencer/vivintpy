@@ -7,6 +7,7 @@ from typing import Any, cast
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+from aiohttp import ClientResponseError
 
 from vivintpy.api import VivintSkyApi
 from vivintpy.devices import VivintDevice, get_device_class
@@ -266,24 +267,87 @@ async def test_failed_fetch_of_a_deleted_sensor_does_not_mark_its_replacement() 
     system = create_system(ArmedState.DISARMED)
     panel = system.alarm_panels[0]
     device_data = security_sensor_data(panid=panel.id)
+    partition = {"panid": panel.id, "parid": panel.partition_id, "d": [device_data]}
     fetch = asyncio.Event()
+    calls = 0
 
     async def get_device_data(panel_id: int, device_id: int) -> dict:
-        await fetch.wait()
-        raise VivintSkyApiError
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            await fetch.wait()
+            raise VivintSkyApiError
+        return {"system": {"par": [partition]}}
 
     cast(MagicMock, system.api).get_device_data = get_device_data
+    discovered = MagicMock()
+    panel.on(DEVICE_DISCOVERED, discovered)
     panel.refresh({"d": [device_data]}, new_device=True)
     lookup = asyncio.create_task(panel.handle_new_device(device_data["_id"]))
     await asyncio.sleep(0)
 
     panel.handle_pubnub_message({"op": "d", "da": {"d": [device_data]}})
     panel.unregistered_devices.clear()
-    panel.refresh({"d": [security_sensor_data(panid=panel.id)]}, new_device=True)
+    panel.handle_pubnub_message({"op": "c", "da": {"d": [device_data]}})
+    for _ in range(50):
+        if discovered.called:
+            break
+        await asyncio.sleep(0.01)
     fetch.set()
     await asyncio.wait_for(lookup, timeout=5)
 
+    discovered.assert_called_once()
+    assert discovered.call_args.args[0]["device"] is panel.devices[0]
     assert not panel._undiscovered_ids
+
+
+async def test_sensor_a_refresh_found_first_is_announced_on_its_create() -> None:
+    """Test a sensor a refresh found before its create message is announced."""
+    system = create_system(ArmedState.DISARMED)
+    panel = system.alarm_panels[0]
+    device_data = security_sensor_data(panid=panel.id)
+    partition = {"panid": panel.id, "parid": panel.partition_id, "d": [device_data]}
+    cast(MagicMock, system.api).get_device_data = AsyncMock(
+        return_value={"system": {"par": [partition]}}
+    )
+    discovered = MagicMock()
+    panel.on(DEVICE_DISCOVERED, discovered)
+
+    panel.refresh({**panel.data, "d": [device_data]})
+    panel.handle_pubnub_message({"op": "c", "da": {"d": [device_data]}})
+    for _ in range(50):
+        if discovered.called:
+            break
+        await asyncio.sleep(0.01)
+
+    discovered.assert_called_once()
+    assert not panel._undiscovered_ids
+
+
+async def test_created_sensor_is_announced_after_an_http_error() -> None:
+    """Test a sensor whose fetch hit an HTTP error is announced on its next create."""
+    system = create_system(ArmedState.DISARMED)
+    panel = system.alarm_panels[0]
+    device_data = security_sensor_data(panid=panel.id)
+    partition = {"panid": panel.id, "parid": panel.partition_id, "d": [device_data]}
+    error = ClientResponseError(MagicMock(), (), status=500)
+    cast(MagicMock, system.api).get_device_data = AsyncMock(
+        side_effect=[error, {"system": {"par": [partition]}}]
+    )
+    discovered = MagicMock()
+    panel.on(DEVICE_DISCOVERED, discovered)
+    panel.refresh({"d": [device_data]}, new_device=True)
+    panel._undiscovered_ids.clear()
+
+    with pytest.raises(ClientResponseError):
+        await panel.handle_new_device(device_data["_id"])
+    panel.handle_pubnub_message({"op": "c", "da": {"d": [device_data]}})
+    for _ in range(50):
+        if discovered.called:
+            break
+        await asyncio.sleep(0.01)
+
+    discovered.assert_called_once()
 
 
 @pytest.mark.parametrize(
