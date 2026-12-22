@@ -231,6 +231,34 @@ async def test_created_sensors_in_one_message_are_each_announced() -> None:
     assert sorted(raw["_id"] for raw in panel.data["d"]) == [30, 31]
 
 
+@pytest.mark.parametrize(
+    "devices_data",
+    [
+        [{"t": "security_sensor_device", "ec": 4001, "set": 1}],
+        [
+            {"t": "security_sensor_device", "ec": 4001, "set": 1},
+            security_sensor_data(),
+        ],
+    ],
+)
+async def test_created_device_without_an_id_is_ignored(
+    devices_data: list[dict[str, Any]],
+) -> None:
+    """Test a device without an id in a create message is skipped."""
+    system = create_system(ArmedState.DISARMED)
+    panel = system.alarm_panels[0]
+    cast(MagicMock, system.api).get_device_data = AsyncMock(
+        side_effect=VivintSkyApiError
+    )
+
+    panel.handle_pubnub_message({"op": "c", "da": {"d": devices_data}})
+    await asyncio.sleep(0)
+
+    ids = [data["_id"] for data in devices_data if "_id" in data]
+    assert [device.id for device in panel.devices] == ids
+    assert [raw["_id"] for raw in panel.data["d"]] == ids
+
+
 def test_reported_equipment_type_is_used() -> None:
     """Test a reported "eqt" takes precedence over the equipment code."""
     sensor = WirelessSensor(security_sensor_data(eqt=EquipmentType.WATER.value))

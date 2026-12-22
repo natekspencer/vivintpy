@@ -323,7 +323,16 @@ class AlarmPanel(VivintDevice):
             devices_data = data[PubNubMessageAttribute.DEVICES]
             if operation == PubNubOperatorAttribute.CREATE:
                 known_ids = {device.id for device in self.devices}
-                self.refresh(data=data, new_device=True)
+                created = [
+                    device_data
+                    for device_data in devices_data
+                    if device_data.get("_id")
+                ]
+                if created:
+                    self.refresh(
+                        data={**data, PubNubMessageAttribute.DEVICES: created},
+                        new_device=True,
+                    )
 
             for device_data in devices_data:
                 device_id = device_data.get("_id")
