@@ -351,6 +351,8 @@ class AlarmPanel(VivintDevice):
                             device_id,
                         )
                     else:
+                        # a message that lists the device twice announces it once
+                        known_ids.add(device_id)
                         self._undiscovered_ids.discard(device_id)
                         add_async_job(self.handle_new_device, device_id)
                 else:
@@ -401,6 +403,7 @@ class AlarmPanel(VivintDevice):
             resp = await self.api.get_device_data(self.id, device_id)
             data = resp[SystemAttribute.SYSTEM][SystemAttribute.PARTITION][0]
             self.refresh(data, new_device=True)
+            self._undiscovered_ids.discard(device.id)
             self.emit(DEVICE_DISCOVERED, {"device": device})
         except VivintSkyApiError:
             self._retry_discovery(device)

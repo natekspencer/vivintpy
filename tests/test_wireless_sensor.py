@@ -173,6 +173,10 @@ async def test_new_security_sensor_is_discovered() -> None:
     discovered.assert_called_once()
     assert isinstance(discovered.call_args.args[0]["device"], WirelessSensor)
 
+    panel.handle_pubnub_message({"op": "c", "da": {"d": [device_data]}})
+    await asyncio.sleep(0.05)
+    discovered.assert_called_once()
+
 
 async def test_created_sensor_is_announced_once() -> None:
     """Test a sensor the panel reports as created twice is announced only once."""
@@ -187,9 +191,10 @@ async def test_created_sensor_is_announced_once() -> None:
     panel.on(DEVICE_DISCOVERED, discovered)
     message = {"op": "c", "da": {"d": [device_data]}}
 
-    for _ in range(2):
-        panel.handle_pubnub_message(message)
-        await asyncio.sleep(0)
+    panel.handle_pubnub_message({"op": "c", "da": {"d": [device_data, device_data]}})
+    await asyncio.sleep(0)
+    panel.handle_pubnub_message(message)
+    await asyncio.sleep(0)
     for _ in range(50):
         if discovered.called:
             break
