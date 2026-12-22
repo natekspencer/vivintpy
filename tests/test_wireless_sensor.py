@@ -173,6 +173,64 @@ async def test_new_security_sensor_is_discovered() -> None:
     assert isinstance(discovered.call_args.args[0]["device"], WirelessSensor)
 
 
+async def test_created_sensor_is_announced_once() -> None:
+    """Test a sensor the panel reports as created twice is announced only once."""
+    system = create_system(ArmedState.DISARMED)
+    panel = system.alarm_panels[0]
+    device_data = security_sensor_data(panid=panel.id)
+    partition = {"panid": panel.id, "parid": panel.partition_id, "d": [device_data]}
+    cast(MagicMock, system.api).get_device_data = AsyncMock(
+        return_value={"system": {"par": [partition]}}
+    )
+    discovered = MagicMock()
+    panel.on(DEVICE_DISCOVERED, discovered)
+    message = {"op": "c", "da": {"d": [device_data]}}
+
+    for _ in range(2):
+        panel.handle_pubnub_message(message)
+        await asyncio.sleep(0)
+    for _ in range(50):
+        if discovered.called:
+            break
+        await asyncio.sleep(0.01)
+    await asyncio.sleep(0.05)
+
+    discovered.assert_called_once()
+    assert [device.id for device in panel.devices] == [device_data["_id"]]
+    assert [raw["_id"] for raw in panel.data["d"]] == [device_data["_id"]]
+
+
+async def test_created_sensors_in_one_message_are_each_announced() -> None:
+    """Test every sensor in one create message is announced."""
+    system = create_system(ArmedState.DISARMED)
+    panel = system.alarm_panels[0]
+    devices_data = [
+        security_sensor_data(_id=30, panid=panel.id),
+        security_sensor_data(_id=31, n="Back Door", panid=panel.id),
+    ]
+
+    async def get_device_data(panel_id: int, device_id: int) -> dict:
+        data = next(data for data in devices_data if data["_id"] == device_id)
+        partition = {"panid": panel_id, "parid": panel.partition_id, "d": [data]}
+        return {"system": {"par": [partition]}}
+
+    cast(MagicMock, system.api).get_device_data = get_device_data
+    discovered = MagicMock()
+    panel.on(DEVICE_DISCOVERED, discovered)
+
+    panel.handle_pubnub_message({"op": "c", "da": {"d": devices_data}})
+    for _ in range(50):
+        if discovered.call_count == 2:
+            break
+        await asyncio.sleep(0.01)
+
+    assert sorted(call.args[0]["device"].id for call in discovered.call_args_list) == [
+        30,
+        31,
+    ]
+    assert sorted(raw["_id"] for raw in panel.data["d"]) == [30, 31]
+
+
 def test_reported_equipment_type_is_used() -> None:
     """Test a reported "eqt" takes precedence over the equipment code."""
     sensor = WirelessSensor(security_sensor_data(eqt=EquipmentType.WATER.value))

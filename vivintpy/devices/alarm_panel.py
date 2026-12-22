@@ -285,7 +285,20 @@ class AlarmPanel(VivintDevice):
         if not new_device:
             self.update_data(data, override=True)
         else:
-            self.data[Attribute.DEVICES].extend(data[Attribute.DEVICES])
+            raw_devices = self.data[Attribute.DEVICES]
+            for device_data in data[Attribute.DEVICES]:
+                index = next(
+                    (
+                        i
+                        for i, raw in enumerate(raw_devices)
+                        if raw.get(Attribute.ID) == device_data.get(Attribute.ID)
+                    ),
+                    None,
+                )
+                if index is None:
+                    raw_devices.append(device_data)
+                else:
+                    raw_devices[index] = device_data
 
         self.__parse_data(data)
 
@@ -308,6 +321,9 @@ class AlarmPanel(VivintDevice):
         else:
             # this is a message for one (or more) of the attached devices
             devices_data = data[PubNubMessageAttribute.DEVICES]
+            if operation == PubNubOperatorAttribute.CREATE:
+                known_ids = {device.id for device in self.devices}
+                self.refresh(data=data, new_device=True)
 
             for device_data in devices_data:
                 device_id = device_data.get("_id")
@@ -316,8 +332,13 @@ class AlarmPanel(VivintDevice):
                     continue
 
                 if operation == PubNubOperatorAttribute.CREATE:
-                    self.refresh(data=data, new_device=True)
-                    add_async_job(self.handle_new_device, device_id)
+                    if device_id in known_ids:
+                        _LOGGER.debug(
+                            "Device %s is already known, so it is not announced again",
+                            device_id,
+                        )
+                    else:
+                        add_async_job(self.handle_new_device, device_id)
                 else:
                     device = first_or_none(
                         self.devices,
