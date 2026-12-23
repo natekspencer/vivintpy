@@ -50,6 +50,7 @@ class AlarmPanel(VivintDevice):
         super().__init__(data)
         self.devices: list[VivintDevice] = []
         self.unregistered_devices: dict[int, tuple] = {}
+        self._undiscovered_ids: set[int] = set()
         self.__changed_by: str | None = None
         self.__changed_by_message: str | None = None
 
@@ -285,7 +286,20 @@ class AlarmPanel(VivintDevice):
         if not new_device:
             self.update_data(data, override=True)
         else:
-            self.data[Attribute.DEVICES].extend(data[Attribute.DEVICES])
+            raw_devices = self.data[Attribute.DEVICES]
+            for device_data in data[Attribute.DEVICES]:
+                index = next(
+                    (
+                        i
+                        for i, raw in enumerate(raw_devices)
+                        if raw.get(Attribute.ID) == device_data.get(Attribute.ID)
+                    ),
+                    None,
+                )
+                if index is None:
+                    raw_devices.append(device_data)
+                else:
+                    raw_devices[index] = device_data
 
         self.__parse_data(data)
 
@@ -308,6 +322,18 @@ class AlarmPanel(VivintDevice):
         else:
             # this is a message for one (or more) of the attached devices
             devices_data = data[PubNubMessageAttribute.DEVICES]
+            if operation == PubNubOperatorAttribute.CREATE:
+                known_ids = {device.id for device in self.devices}
+                created = [
+                    device_data
+                    for device_data in devices_data
+                    if device_data.get("_id")
+                ]
+                if created:
+                    self.refresh(
+                        data={**data, PubNubMessageAttribute.DEVICES: created},
+                        new_device=True,
+                    )
 
             for device_data in devices_data:
                 device_id = device_data.get("_id")
@@ -316,8 +342,19 @@ class AlarmPanel(VivintDevice):
                     continue
 
                 if operation == PubNubOperatorAttribute.CREATE:
-                    self.refresh(data=data, new_device=True)
-                    add_async_job(self.handle_new_device, device_id)
+                    if (
+                        device_id in known_ids
+                        and device_id not in self._undiscovered_ids
+                    ):
+                        _LOGGER.debug(
+                            "Device %s is already known, so it is not announced again",
+                            device_id,
+                        )
+                    else:
+                        # a message that lists the device twice announces it once
+                        known_ids.add(device_id)
+                        self._undiscovered_ids.discard(device_id)
+                        add_async_job(self.handle_new_device, device_id)
                 else:
                     device = first_or_none(
                         self.devices,
@@ -341,6 +378,7 @@ class AlarmPanel(VivintDevice):
 
                     if operation == PubNubOperatorAttribute.DELETE:
                         self.devices.remove(device)
+                        self._undiscovered_ids.discard(device.id)
                         if raw_device_data is not None:
                             self.data[Attribute.DEVICES].remove(raw_device_data)
                         self.unregistered_devices[device.id] = (
@@ -355,9 +393,9 @@ class AlarmPanel(VivintDevice):
 
     async def handle_new_device(self, device_id: int) -> None:
         """Handle a new device."""
+        device = first_or_none(self.devices, lambda device: device.id == device_id)
+        assert device
         try:
-            device = first_or_none(self.devices, lambda device: device.id == device_id)
-            assert device
             while not device.is_valid:
                 await asyncio.sleep(1)
                 if device.id in self.unregistered_devices:
@@ -365,9 +403,23 @@ class AlarmPanel(VivintDevice):
             resp = await self.api.get_device_data(self.id, device_id)
             data = resp[SystemAttribute.SYSTEM][SystemAttribute.PARTITION][0]
             self.refresh(data, new_device=True)
+            self._undiscovered_ids.discard(device.id)
             self.emit(DEVICE_DISCOVERED, {"device": device})
         except VivintSkyApiError:
+            self._retry_discovery(device)
             _LOGGER.error("Error getting new device data for device %s", device_id)
+        except Exception:
+            self._retry_discovery(device)
+            raise
+
+    def _retry_discovery(self, device: VivintDevice) -> None:
+        """Let a later create message for a device try to discover it again.
+
+        A device that was deleted, and possibly replaced by one with the same id, while
+        its discovery ran is left alone.
+        """
+        if any(known is device for known in self.devices):
+            self._undiscovered_ids.add(device.id)
 
     def __parse_data(self, data: dict, init: bool = False) -> None:
         """Parse the alarm panel data."""
@@ -384,6 +436,10 @@ class AlarmPanel(VivintDevice):
                 device.update_data(device_data, override=True)
             else:
                 self.__parse_device_data(device_data=device_data)
+                if not init:
+                    # found after setup and not announced yet, so its create message
+                    # announces it, even when a refresh found it first
+                    self._undiscovered_ids.add(device_data[Attribute.ID])
 
         if data.get(Attribute.UNREGISTERED):
             self.unregistered_devices = {
