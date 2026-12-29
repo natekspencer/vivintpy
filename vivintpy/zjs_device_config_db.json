@@ -5471,12 +5471,12 @@
   },
   "0x0109:0x2009:0x0901": {
     "description": "AC/DC Siren",
-    "label": "ZM1602",
+    "label": "ZM1602-5",
     "manufacturer": "Vision Security"
   },
   "0x0109:0x2009:0x0903": {
     "description": "AC/DC Siren",
-    "label": "ZM1602",
+    "label": "ZM1602-5",
     "manufacturer": "Vision Security"
   },
   "0x0109:0x2009:0x0907": {
@@ -6060,8 +6060,8 @@
     "manufacturer": "Fibargroup"
   },
   "0x010f:0x0301:0x1001": {
-    "description": "Roller Shutter 2",
-    "label": "FGR-222",
+    "description": "Roller Shutter",
+    "label": "FGRM-222",
     "manufacturer": "Fibargroup"
   },
   "0x010f:0x0301:0x3001": {
@@ -6070,8 +6070,8 @@
     "manufacturer": "Fibargroup"
   },
   "0x010f:0x0302:0x1000": {
-    "description": "Roller Shutter 2",
-    "label": "FGR-222",
+    "description": "Roller Shutter",
+    "label": "FGRM-222",
     "manufacturer": "Fibargroup"
   },
   "0x010f:0x0302:0x3000": {
@@ -7591,8 +7591,8 @@
   },
   "0x011a:0x0601:0x0901": {
     "description": "PIR Sensor",
-    "label": "ZWN-BPC",
-    "manufacturer": "Enerwave / Wenzhou MTLC Electric Appliances Co., Ltd."
+    "label": "ZWN-BPC-PLUS",
+    "manufacturer": "Wenzhou MTLC Electric Appliances Co., Ltd."
   },
   "0x011a:0x0601:0x0903": {
     "description": "Magnetic Door/Window Sensor",
@@ -11348,7 +11348,7 @@
   },
   "0x019b:0x0003:0x0202": {
     "description": "Floor Thermostat",
-    "label": "Z-TRM 2",
+    "label": "Z-TRM2fx",
     "manufacturer": "Heatit"
   },
   "0x019b:0x0003:0x0203": {
@@ -11767,8 +11767,8 @@
     "manufacturer": "Kaipule Technology Co., Ltd."
   },
   "0x0214:0x0002:0x0002": {
-    "description": "PIR Sensor",
-    "label": "DP-32 / IX-30 / IX-32",
+    "description": "Smoke Sensor",
+    "label": "ES-61",
     "manufacturer": "Kaipule Technology Co., Ltd."
   },
   "0x0214:0x0003:0x0001": {
@@ -16796,5 +16796,5 @@
     "label": "BW8120",
     "manufacturer": "Remotec"
   },
-  "updated_at": "2026-12-15T12:07:57.119158"
+  "updated_at": "2026-12-29T00:15:42.791084"
 }
