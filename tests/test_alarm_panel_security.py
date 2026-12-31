@@ -67,7 +67,41 @@ async def test_arm_uses_security_service(
     panel, api = create_alarm_panel()
     await getattr(panel, method)()
     api.get_security_state.assert_awaited_once_with(PANEL_ID)
-    api.arm_security.assert_awaited_once_with(PANEL_ID, VENDOR_ID, arm_state)
+    api.arm_security.assert_awaited_once_with(
+        PANEL_ID, VENDOR_ID, arm_state, disable_entry_delay=False
+    )
+    api.set_alarm_state.assert_not_awaited()
+
+
+async def test_arm_stay_without_entry_delay() -> None:
+    """Arming without an entry delay asks the security service to disable it."""
+    panel, api = create_alarm_panel()
+    await panel.arm_stay(entry_delay=False)
+    api.arm_security.assert_awaited_once_with(
+        PANEL_ID,
+        VENDOR_ID,
+        security_pb2.ArmSecurityRequest.ARM_STATE_ARMED_STAY,
+        disable_entry_delay=True,
+    )
+    api.set_alarm_state.assert_not_awaited()
+
+
+@pytest.mark.parametrize("failing", ["get_security_state", "arm_security"])
+async def test_without_entry_delay_does_not_fall_back(failing: str) -> None:
+    """The endpoint would keep the entry delay, so it isn't used instead."""
+    panel, api = create_alarm_panel()
+    getattr(api, failing).side_effect = grpc_error(grpc.StatusCode.UNIMPLEMENTED)
+    with pytest.raises(VivintSkyGrpcError, match="UNIMPLEMENTED"):
+        await panel.arm_stay(entry_delay=False)
+    api.set_alarm_state.assert_not_awaited()
+
+
+async def test_without_entry_delay_needs_first_partition() -> None:
+    """Another partition can't be armed without an entry delay."""
+    panel, api = create_alarm_panel(partition_id=2)
+    with pytest.raises(VivintSkyApiError, match="first partition"):
+        await panel.arm_stay(entry_delay=False)
+    api.arm_security.assert_not_awaited()
     api.set_alarm_state.assert_not_awaited()
 
 
@@ -140,7 +174,7 @@ def create_api() -> VivintSkyApi:
 
 
 async def call_service(
-    rpc: str, response: object, call: str, *args: object
+    rpc: str, response: object, call: str, *args: object, **kwargs: object
 ) -> tuple[MagicMock, object]:
     """Call an API method with the security service answering `response`.
 
@@ -157,7 +191,7 @@ async def call_service(
     ):
         channel.return_value.__aenter__ = AsyncMock()
         channel.return_value.__aexit__ = AsyncMock(return_value=False)
-        result = await getattr(api, call)(*args)
+        result = await getattr(api, call)(*args, **kwargs)
     return stub, result
 
 
@@ -198,6 +232,28 @@ async def test_api_arms() -> None:
         vendor_device_id=VENDOR_ID,
         arm_state=security_pb2.ArmSecurityRequest.ARM_STATE_ARMED_AWAY,
         disable_entry_delay=False,
+        force_arm=False,
+    )
+
+
+async def test_api_arms_without_entry_delay() -> None:
+    """The API disables the entry delay when asked to."""
+    stub = (
+        await call_service(
+            "ArmSecurity",
+            security_pb2.ArmSecurityResponse(result=True),
+            "arm_security",
+            PANEL_ID,
+            VENDOR_ID,
+            security_pb2.ArmSecurityRequest.ARM_STATE_ARMED_STAY,
+            disable_entry_delay=True,
+        )
+    )[0]
+    request, _ = sent(stub, "ArmSecurity")
+    assert request == security_pb2.ArmSecurityRequest(
+        vendor_device_id=VENDOR_ID,
+        arm_state=security_pb2.ArmSecurityRequest.ARM_STATE_ARMED_STAY,
+        disable_entry_delay=True,
         force_arm=False,
     )
 

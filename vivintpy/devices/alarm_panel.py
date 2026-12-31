@@ -186,7 +186,9 @@ class AlarmPanel(VivintDevice):
                 )
         await self.api.set_alarm_state(self.id, self.partition_id, state)
 
-    async def __set_service_armed_state(self, state: ArmedState) -> None:
+    async def __set_service_armed_state(
+        self, state: ArmedState, *, entry_delay: bool = True
+    ) -> None:
         """Arm or disarm the panel through the security service."""
         if not self._service_id:
             security_state = await self.api.get_security_state(self.id)
@@ -199,7 +201,10 @@ class AlarmPanel(VivintDevice):
             await self.api.disarm_security(self.id, self._service_id)
         else:
             await self.api.arm_security(
-                self.id, self._service_id, SERVICE_ARM_STATES[state]
+                self.id,
+                self._service_id,
+                SERVICE_ARM_STATES[state],
+                disable_entry_delay=not entry_delay,
             )
 
     async def trigger_alarm(self) -> None:
@@ -211,9 +216,24 @@ class AlarmPanel(VivintDevice):
         """Disarm the alarm."""
         await self.set_armed_state(ArmedState.DISARMED)
 
-    async def arm_stay(self) -> None:
-        """Set the alarm to armed stay."""
-        await self.set_armed_state(ArmedState.ARMED_STAY)
+    async def arm_stay(self, *, entry_delay: bool = True) -> None:
+        """Set the alarm to armed stay.
+
+        Without `entry_delay`, opening a door triggers the alarm immediately.
+        Only the security service can arm that way, so this raises instead of
+        using the armed states endpoint, which would keep the delay. Vivint
+        reports the panel as armed stay either way.
+        """
+        if entry_delay:
+            await self.set_armed_state(ArmedState.ARMED_STAY)
+            return
+        if self.partition_id != 1:
+            raise VivintSkyApiError(
+                f"{self.name} can't be armed without an entry delay, as it isn't on "
+                "the first partition"
+            )
+        _LOGGER.debug("Setting %s to ARMED_STAY without an entry delay", self.name)
+        await self.__set_service_armed_state(ArmedState.ARMED_STAY, entry_delay=False)
 
     async def arm_away(self) -> None:
         """Set the alarm to armed away."""

@@ -105,6 +105,7 @@ Each device type has its own methods. For example, an alarm panel:
 
 ```python
 await panel.arm_stay()
+await panel.arm_stay(entry_delay=False)  # opening a door triggers the alarm at once
 await panel.arm_away()
 await panel.disarm()
 ```
