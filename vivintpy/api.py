@@ -498,11 +498,14 @@ class VivintSkyApi:
         system_id: int,
         vendor_device_id: str,
         arm_state: security_pb2.ArmSecurityRequest.ArmState,
+        *,
+        disable_entry_delay: bool = False,
     ) -> None:
         """Arm a system through the security service.
 
         `vendor_device_id` is the id `get_security_state` returns. Like the
-        Vivint app, this keeps the entry delay and doesn't force arm.
+        Vivint app, this doesn't force arm, and keeps the entry delay unless
+        `disable_entry_delay` is set.
         """
         response = await self._service_request(
             system_id,
@@ -511,7 +514,7 @@ class VivintSkyApi:
             security_pb2.ArmSecurityRequest(
                 vendor_device_id=vendor_device_id,
                 arm_state=arm_state,
-                disable_entry_delay=False,
+                disable_entry_delay=disable_entry_delay,
                 force_arm=False,
             ),
         )
