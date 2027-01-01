@@ -1698,7 +1698,7 @@ wheels = [
 
 [[package]]
 name = "pubnub"
-version = "10.9.1"
+version = "10.9.3"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "aiohttp" },
@@ -1708,7 +1708,10 @@ dependencies = [
     { name = "pycryptodomex" },
     { name = "requests" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/72/f3/a66bc0730b2c85e8bcec8ddd0aa57e65d9f412eecc2b2ff8a5dff0282639/pubnub-10.9.1.tar.gz", hash = "sha256:3e678ae73cea56432315b48a93de5af726acc813783587e7cc8eac8c2af9af12", size = 104856, upload-time = "2026-11-23T14:34:57.904Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/71/e4/ca87ccd09197986da8c734b26aca89fb36f0085df1dfd751139f1ecfe1b0/pubnub-10.9.3.tar.gz", hash = "sha256:85c1b301975341cad4a07e8e5da5c08e108d91e33f8dffe30e6545b9a108c072", size = 109139, upload-time = "2026-12-25T07:42:21.149Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/c4/6a/2523f884fef66110eed2eb25a45751787600f69e692cafe35d64159bc953/pubnub-10.9.3-py3-none-any.whl", hash = "sha256:7dd07b39a2a552210cd4440e5236450ce50e558450b44c46a2e878333b96a1ef", size = 184087, upload-time = "2026-12-25T07:42:20.153Z" },
+]
 
 [[package]]
 name = "pycparser"
